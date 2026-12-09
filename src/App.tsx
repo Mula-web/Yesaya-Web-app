@@ -16,6 +16,13 @@ import {
 import { Loader2 } from 'lucide-react';
 import { auth, db, handleFirestoreError, OperationType } from './lib/firebase';
 import { timestampToMs } from './lib/geo';
+import { containsEmail } from './lib/identity';
+import {
+  loadSavedLinkNames,
+  MAX_SAVED_LINK_NAME_LENGTH,
+  persistSavedLinkNames,
+  type SavedLinkNamesMap,
+} from './lib/savedLinks';
 import type {
   ChatThread,
   LinkRequest,
@@ -61,6 +68,7 @@ function YesayaApp() {
   const [linkRequests, setLinkRequests] = useState<LinkRequest[]>([]);
   const [chats, setChats] = useState<ChatThread[]>([]);
   const [statuses, setStatuses] = useState<StatusItem[]>([]);
+  const [savedLinkNames, setSavedLinkNames] = useState<SavedLinkNamesMap>({});
 
   // Sync dark mode class on <html>
   useEffect(() => {
@@ -89,6 +97,30 @@ function YesayaApp() {
 
   // Real-time listener on current user's profile doc users/{uid}
   const uid = firebaseUser?.uid;
+
+  useEffect(() => {
+    if (!uid) {
+      setSavedLinkNames({});
+      return;
+    }
+    setSavedLinkNames(loadSavedLinkNames(uid));
+  }, [uid]);
+
+  const handleSaveLinkName = (targetUid: string, rawName: string) => {
+    if (!uid || !targetUid) return;
+    const trimmed = rawName.trim().slice(0, MAX_SAVED_LINK_NAME_LENGTH);
+    if (trimmed && containsEmail(trimmed)) return;
+    setSavedLinkNames((prev) => {
+      const next = { ...prev };
+      if (!trimmed) {
+        delete next[targetUid];
+      } else {
+        next[targetUid] = trimmed;
+      }
+      persistSavedLinkNames(uid, next);
+      return next;
+    });
+  };
   useEffect(() => {
     if (!authReady || !uid) return;
     setProfileLoading(true);
@@ -278,6 +310,8 @@ function YesayaApp() {
             currentUser={profile}
             chats={chats}
             linkRequests={linkRequests}
+            savedLinkNames={savedLinkNames}
+            onSaveLinkName={handleSaveLinkName}
             selectedChatId={selectedChatId}
             onSelectChat={setSelectedChatId}
             onGoToDiscover={() => setActiveTab('discover')}
@@ -288,6 +322,7 @@ function YesayaApp() {
           <DiscoverView
             currentUser={profile}
             linkRequests={linkRequests}
+            savedLinkNames={savedLinkNames}
             initialSearch={invitedHandle || ''}
             onOpenChat={(chatId) => {
               setSelectedChatId(chatId);

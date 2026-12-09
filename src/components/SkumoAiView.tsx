@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Loader2, RotateCcw, Send, Sparkles } from 'lucide-react';
+import { toUsernameLabel } from '../lib/identity';
 import type { UserProfile } from '../types/yesaya';
-import { YesayaLogo } from './YesayaLogo';
+import { YesayaLogo, YesayaWordmark, renderWithYesayaSmallCaps } from './YesayaLogo';
 
 interface SkumoAiViewProps {
   currentUser: UserProfile;
@@ -25,7 +26,7 @@ export const SkumoAiView: React.FC<SkumoAiViewProps> = ({ currentUser }) => {
     {
       id: 'welcome',
       role: 'model',
-      text: `Hey ${currentUser.displayName}! I'm Skumo AI, your companion inside Yesaya. Need a friendly intro message for a Link request, a fresher bio, or local hangout ideas? Ask me anything.`,
+      text: `Hey ${toUsernameLabel(currentUser.username)}! I'm Skumo AI, your companion inside yesaya. Need a friendly intro message for a Link request, a fresher bio, or local hangout ideas? Ask me anything.`,
     },
   ]);
   const [input, setInput] = useState('');
@@ -63,7 +64,7 @@ export const SkumoAiView: React.FC<SkumoAiViewProps> = ({ currentUser }) => {
             .filter((m) => m.id !== 'welcome')
             .map((m) => ({ role: m.role, text: m.text })),
           userContext: {
-            displayName: currentUser.displayName,
+            displayName: toUsernameLabel(currentUser.username),
             username: currentUser.username,
             bio: currentUser.bio,
             interests: currentUser.interests,
@@ -136,7 +137,7 @@ export const SkumoAiView: React.FC<SkumoAiViewProps> = ({ currentUser }) => {
       {
         id: 'welcome',
         role: 'model',
-        text: `Fresh start, ${currentUser.displayName}! What would you like to brainstorm or craft together?`,
+        text: `Fresh start, ${toUsernameLabel(currentUser.username)}! What would you like to brainstorm or craft together?`,
       },
     ]);
   };
@@ -152,7 +153,7 @@ export const SkumoAiView: React.FC<SkumoAiViewProps> = ({ currentUser }) => {
             <div>
               <h1 className="font-display text-xl font-extrabold tracking-tight">Skumo AI</h1>
               <p className="text-xs text-[#6B625B] dark:text-[#A89F97]">
-                Friendly Yesaya companion powered by Gemini
+                Friendly <YesayaWordmark /> companion powered by Gemini
               </p>
             </div>
           </div>
@@ -179,7 +180,7 @@ export const SkumoAiView: React.FC<SkumoAiViewProps> = ({ currentUser }) => {
                   onClick={() => sendToSkumo(prompt)}
                   className="p-3.5 rounded-2xl bg-white dark:bg-[#1B1917] border border-[#EFE1D1] dark:border-[#2C2724] hover:border-[#FF5C28] text-left text-xs font-semibold text-[#3E3732] dark:text-[#D8D0C8] transition-colors cursor-pointer"
                 >
-                  {prompt}
+                  {renderWithYesayaSmallCaps(prompt)}
                 </button>
               ))}
             </div>
@@ -200,7 +201,9 @@ export const SkumoAiView: React.FC<SkumoAiViewProps> = ({ currentUser }) => {
                       : 'bg-white dark:bg-[#1B1917] border border-[#EFE1D1] dark:border-[#2C2724] text-[#141414] dark:text-[#F7F2EC] rounded-bl-md'
                   }`}
                 >
-                  {m.text || (
+                  {m.text ? (
+                    renderWithYesayaSmallCaps(m.text)
+                  ) : (
                     <span className="inline-flex items-center gap-1.5 text-xs text-[#6B625B] dark:text-[#A89F97]">
                       <Loader2 className="w-3.5 h-3.5 animate-spin text-[#FF5C28]" />
                       Thinking...

@@ -101,6 +101,7 @@
         "text": { "type": "string", "maxLength": 4000 },
         "mediaData": { "type": "string", "maxLength": 750000 },
         "mediaDurationMs": { "type": "integer" },
+        "seenBy": { "type": "array", "description": "UIDs of recipients who have viewed this message" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["chatId", "senderId", "senderName", "memberUids", "messageType", "text", "createdAt"]

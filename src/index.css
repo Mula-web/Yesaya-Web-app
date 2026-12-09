@@ -35,14 +35,21 @@
 }
 
 .solar-gradient {
-  background: linear-gradient(135deg, #FF5C28 0%, #FFB800 100%);
+  background: linear-gradient(135deg, #FF5C28 0%, #FF8A1F 55%, #FFB800 100%);
 }
 
 .solar-gradient-text {
-  background: linear-gradient(135deg, #FF5C28 0%, #FFB800 100%);
+  background: linear-gradient(135deg, #FF5C28 0%, #FF8A1F 50%, #FFB800 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
+}
+
+.yesaya-small-caps {
+  font-variant-caps: all-small-caps;
+  font-feature-settings: "smcp" 1, "c2sc" 1;
+  text-transform: lowercase;
+  letter-spacing: 0.04em;
 }
 
 .pb-safe {
@@ -57,7 +64,6 @@
   }
 }
 
-/* Subtle custom scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -68,7 +74,7 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(20, 20, 20, 0.14);
+  background: rgba(20, 20, 20, 0.16);
   border-radius: 9999px;
 }
 

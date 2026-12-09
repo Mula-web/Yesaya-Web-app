@@ -1,8 +1,5 @@
 import type { Timestamp, FieldValue } from 'firebase/firestore';
 
-export const ANDROID_APK_URL =
-  'https://drive.google.com/uc?export=download&id=1sVteMbWWbmS09SX5GwX-kiCjTJVFv-7s';
-
 export const MAX_AVATAR_B64_CHARS = 300_000;
 export const MAX_STATUS_B64_CHARS = 450_000;
 export const MAX_CHAT_MEDIA_B64_CHARS = 750_000;
@@ -113,6 +110,7 @@ export interface ChatMessage {
   text: string;
   mediaData?: string;
   mediaDurationMs?: number;
+  seenBy?: string[];
   createdAt?: FirestoreTimestampLike;
 }
 

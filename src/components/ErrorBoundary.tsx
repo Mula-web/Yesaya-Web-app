@@ -1,5 +1,5 @@
 import React from 'react';
-import { YesayaLogo } from './YesayaLogo';
+import { YesayaLogo, YesayaWordmark } from './YesayaLogo';
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -51,7 +51,7 @@ export class ErrorBoundary extends React.Component<
               onClick={() => window.location.reload()}
               className="px-5 py-2.5 rounded-xl solar-gradient text-white text-sm font-semibold hover:opacity-95 transition-opacity cursor-pointer"
             >
-              Reload Yesaya
+              Reload <YesayaWordmark />
             </button>
           </div>
         </div>

@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { formatRelativeTime } from '../lib/geo';
+import { cleanUsernameValue, toUsernameLabel } from '../lib/identity';
 import { compressImageToRawBase64, toImageSrc } from '../lib/media';
 import {
   MAX_STATUS_B64_CHARS,
@@ -65,16 +66,6 @@ export const StatusView: React.FC<StatusViewProps> = ({
     return Array.from(ids);
   }, [linkRequests, currentUser.userId]);
 
-  const myStatuses = useMemo(
-    () => statuses.filter((s) => s.userId === currentUser.userId),
-    [statuses, currentUser.userId],
-  );
-
-  const contactStatuses = useMemo(
-    () => statuses.filter((s) => s.userId !== currentUser.userId),
-    [statuses, currentUser.userId],
-  );
-
   const handlePhotoPick = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -93,11 +84,11 @@ export const StatusView: React.FC<StatusViewProps> = ({
     e.preventDefault();
     const cleanText = text.trim();
     if (statusType === 'text' && !cleanText) {
-      setError('Write a message for your text status.');
+      setError('Write something for your status.');
       return;
     }
     if (statusType === 'image' && !mediaData) {
-      setError('Select an image for your photo status.');
+      setError('Choose a photo for your status.');
       return;
     }
 
@@ -108,7 +99,7 @@ export const StatusView: React.FC<StatusViewProps> = ({
       const payload: Record<string, unknown> = {
         userId: currentUser.userId,
         username: currentUser.username,
-        displayName: currentUser.displayName,
+        displayName: currentUser.username,
         viewerUids: linkedUserIds,
         viewedBy: [],
         statusType,
@@ -138,34 +129,28 @@ export const StatusView: React.FC<StatusViewProps> = ({
     }
   };
 
-  const handleOpenStatus = async (status: StatusItem) => {
-    setViewingStatus(status);
-    if (
-      status.userId !== currentUser.userId &&
-      !status.viewedBy?.includes(currentUser.userId)
-    ) {
+  const handleOpenStatus = async (s: StatusItem) => {
+    setViewingStatus(s);
+    if (s.userId !== currentUser.userId && !s.viewedBy?.includes(currentUser.userId)) {
       try {
-        await updateDoc(doc(db, 'statuses', status.id), {
+        await updateDoc(doc(db, 'statuses', s.id), {
           viewedBy: arrayUnion(currentUser.userId),
-          updatedAt: serverTimestamp(),
         });
-      } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, `statuses/${status.id}`, {
-          rethrow: false,
-        });
+      } catch {
+        // Ignore silent view tracking failure
       }
     }
   };
 
-  const handleDeleteStatus = async (status: StatusItem) => {
-    setDeletingId(status.id);
+  const handleDeleteStatus = async (statusId: string) => {
+    setDeletingId(statusId);
     try {
-      await deleteDoc(doc(db, 'statuses', status.id));
-      if (viewingStatus?.id === status.id) {
+      await deleteDoc(doc(db, 'statuses', statusId));
+      if (viewingStatus?.id === statusId) {
         setViewingStatus(null);
       }
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `statuses/${status.id}`, {
+      handleFirestoreError(err, OperationType.DELETE, `statuses/${statusId}`, {
         rethrow: false,
       });
       setError('Could not delete status.');
@@ -174,91 +159,20 @@ export const StatusView: React.FC<StatusViewProps> = ({
     }
   };
 
-  const renderStatusCard = (s: StatusItem) => {
-    const isMine = s.userId === currentUser.userId;
-    const viewedByMe = s.viewedBy?.includes(currentUser.userId);
-    const mediaSrc = s.statusType === 'image' ? toImageSrc(s.mediaData) : undefined;
-    const hoursLeft = Math.max(1, Math.ceil((s.expiresAtMs - Date.now()) / 3_600_000));
-
-    return (
-      <button
-        key={s.id}
-        type="button"
-        onClick={() => handleOpenStatus(s)}
-        className="group text-left bg-white dark:bg-[#1B1917] border border-[#EFE1D1] dark:border-[#2C2724] rounded-3xl overflow-hidden shadow-xs hover:border-[#FF5C28] transition-colors flex flex-col cursor-pointer"
-      >
-        <div
-          className="relative h-48 w-full flex items-center justify-center p-5 overflow-hidden"
-          style={
-            mediaSrc
-              ? undefined
-              : { backgroundColor: s.bgColorHex || '#FF5C28' }
-          }
-        >
-          {mediaSrc ? (
-            <>
-              <img
-                src={mediaSrc}
-                alt={`${s.displayName} status`}
-                referrerPolicy="no-referrer"
-                className="absolute inset-0 w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
-              />
-              <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/20 to-black/20" />
-              {s.text && (
-                <p className="relative z-10 mt-auto text-white text-sm font-semibold line-clamp-2 text-center">
-                  {s.text}
-                </p>
-              )}
-            </>
-          ) : (
-            <p className="text-white font-display font-bold text-lg text-center line-clamp-4 leading-snug">
-              {s.text}
-            </p>
-          )}
-
-          {!isMine && !viewedByMe && (
-            <span className="absolute top-3 right-3 px-2 py-0.5 rounded-full solar-gradient text-white text-[10px] font-bold shadow-xs">
-              New
-            </span>
-          )}
-        </div>
-
-        <div className="p-4 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <Avatar photoData={s.authorPhotoData} name={s.displayName} size="sm" />
-            <div className="min-w-0">
-              <div className="font-display font-bold text-sm truncate">
-                {isMine ? 'You' : s.displayName}
-              </div>
-              <div className="text-xs text-[#6B625B] dark:text-[#A89F97]">
-                {formatRelativeTime(s.createdAt)} · {hoursLeft}h left
-              </div>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-1 text-xs font-mono tabular-nums text-[#6B625B] dark:text-[#A89F97] shrink-0">
-            <Eye className="w-3.5 h-3.5" />
-            <span>{s.viewedBy?.length || 0}</span>
-          </div>
-        </div>
-      </button>
-    );
-  };
-
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-      <header className="shrink-0 px-4 sm:px-6 py-5 bg-white/80 dark:bg-[#1B1917]/80 backdrop-blur-md border-b border-[#EFE1D1] dark:border-[#2C2724]">
+      <header className="shrink-0 px-4 sm:px-8 py-4 bg-white/85 dark:bg-[#1B1917]/85 backdrop-blur-md border-b border-[#EFE1D1] dark:border-[#2C2724]">
         <div className="max-w-5xl mx-auto flex items-center justify-between gap-4">
           <div>
-            <h1 className="font-display text-2xl font-extrabold tracking-tight">24h Status</h1>
-            <p className="text-xs sm:text-sm text-[#6B625B] dark:text-[#A89F97]">
-              Private 24-hour updates visible only to your linked circle
+            <h1 className="font-display text-2xl font-extrabold tracking-tight">Status</h1>
+            <p className="text-xs text-[#6B625B] dark:text-[#A89F97]">
+              24-hour updates visible to your linked friends
             </p>
           </div>
           <button
             type="button"
             onClick={() => setComposerOpen(true)}
-            className="min-h-[42px] px-4 py-2 rounded-2xl solar-gradient text-white text-xs sm:text-sm font-bold flex items-center gap-1.5 shadow-xs hover:opacity-95 cursor-pointer shrink-0"
+            className="min-h-[40px] px-4 py-2 rounded-xl solar-gradient text-white text-xs sm:text-sm font-bold flex items-center gap-1.5 shadow-xs cursor-pointer shrink-0"
           >
             <Plus className="w-4 h-4" />
             <span>Post Status</span>
@@ -266,62 +180,125 @@ export const StatusView: React.FC<StatusViewProps> = ({
         </div>
       </header>
 
-      <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 py-5">
-        <div className="max-w-5xl mx-auto space-y-6">
+      <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-8 py-6">
+        <div className="max-w-5xl mx-auto space-y-5">
           {error && (
             <div className="p-3.5 rounded-2xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 text-sm text-red-700 dark:text-red-300">
               {error}
             </div>
           )}
 
-          {myStatuses.length > 0 && (
-            <section className="space-y-3">
-              <h2 className="font-display text-sm font-bold text-[#5C544E] dark:text-[#A89F97]">
-                Your Active Statuses ({myStatuses.length})
-              </h2>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                {myStatuses.map(renderStatusCard)}
+          {statuses.length === 0 ? (
+            <div className="bg-white dark:bg-[#1B1917] border border-[#EFE1D1] dark:border-[#2C2724] rounded-3xl p-10 text-center space-y-3">
+              <div className="w-12 h-12 rounded-2xl bg-[#FFD9C2]/65 dark:bg-[#3B2318] text-[#FF5C28] flex items-center justify-center mx-auto">
+                <Radio className="w-6 h-6" />
               </div>
-            </section>
-          )}
+              <h2 className="font-display text-lg font-bold">No active statuses</h2>
+              <p className="text-sm text-[#6B625B] dark:text-[#A89F97] max-w-md mx-auto">
+                Share a photo or quick note—statuses automatically expire after 24 hours.
+              </p>
+              <button
+                type="button"
+                onClick={() => setComposerOpen(true)}
+                className="px-5 py-2.5 rounded-xl solar-gradient text-white text-xs font-bold cursor-pointer"
+              >
+                Create Status
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {statuses.map((s) => {
+                const isMine = s.userId === currentUser.userId;
+                const viewedByMe = s.viewedBy?.includes(currentUser.userId);
+                const mediaSrc = s.statusType === 'image' ? toImageSrc(s.mediaData) : undefined;
 
-          <section className="space-y-3">
-            <h2 className="font-display text-sm font-bold text-[#5C544E] dark:text-[#A89F97]">
-              From Linked Contacts ({contactStatuses.length})
-            </h2>
-            {contactStatuses.length === 0 && myStatuses.length === 0 ? (
-              <div className="bg-white dark:bg-[#1B1917] border border-[#EFE1D1] dark:border-[#2C2724] rounded-3xl p-10 text-center space-y-3">
-                <div className="w-12 h-12 rounded-2xl bg-[#FFD9C2]/60 dark:bg-[#3B2318] text-[#FF5C28] flex items-center justify-center mx-auto">
-                  <Radio className="w-6 h-6" />
-                </div>
-                <h3 className="font-display text-lg font-bold">No active 24h statuses</h3>
-                <p className="text-sm text-[#6B625B] dark:text-[#A89F97] max-w-md mx-auto">
-                  Post a quick color note or photo update — it stays live for 24 hours for you and your linked contacts.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setComposerOpen(true)}
-                  className="px-4 py-2 rounded-xl solar-gradient text-white text-xs font-semibold cursor-pointer"
-                >
-                  Create First Status
-                </button>
-              </div>
-            ) : contactStatuses.length === 0 ? (
-              <div className="bg-white dark:bg-[#1B1917] border border-[#EFE1D1] dark:border-[#2C2724] rounded-2xl p-6 text-sm text-[#6B625B] dark:text-[#A89F97]">
-                None of your linked contacts have posted a status in the last 24 hours.
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                {contactStatuses.map(renderStatusCard)}
-              </div>
-            )}
-          </section>
+                return (
+                  <div
+                    key={s.id}
+                    className="bg-white dark:bg-[#1B1917] border border-[#EFE1D1] dark:border-[#2C2724] rounded-3xl overflow-hidden flex flex-col shadow-2xs"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleOpenStatus(s)}
+                      className="relative h-56 w-full text-left cursor-pointer group"
+                      style={
+                        mediaSrc
+                          ? { backgroundColor: '#1B1917' }
+                          : { backgroundColor: s.bgColorHex || '#FF5C28' }
+                      }
+                    >
+                      {mediaSrc ? (
+                        <img
+                          src={mediaSrc}
+                          alt={`${toUsernameLabel(s.username)} status`}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                        />
+                      ) : (
+                        <div className="w-full h-full p-5 flex items-center justify-center">
+                          <p className="text-white font-display font-bold text-lg text-center line-clamp-5">
+                            {s.text}
+                          </p>
+                        </div>
+                      )}
+
+                      {!isMine && !viewedByMe && (
+                        <span className="absolute top-3 right-3 px-2.5 py-0.5 rounded-full solar-gradient text-white text-[10px] font-bold">
+                          New
+                        </span>
+                      )}
+                    </button>
+
+                    <div className="p-4 flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <Avatar
+                          photoData={s.authorPhotoData}
+                          name={cleanUsernameValue(s.username) || 'Y'}
+                          size="sm"
+                        />
+                        <div className="min-w-0">
+                          <div className="font-mono font-bold text-sm truncate">
+                            {isMine ? 'You' : toUsernameLabel(s.username)}
+                          </div>
+                          <div className="text-[11px] text-[#6B625B] dark:text-[#A89F97]">
+                            {formatRelativeTime(s.createdAt)}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="text-xs font-mono tabular-nums text-[#6B625B] dark:text-[#A89F97] flex items-center gap-1">
+                          <Eye className="w-3.5 h-3.5" />
+                          {s.viewedBy?.length || 0}
+                        </span>
+                        {isMine && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteStatus(s.id)}
+                            disabled={deletingId === s.id}
+                            aria-label="Delete status"
+                            className="min-h-[34px] min-w-[34px] rounded-xl text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 flex items-center justify-center cursor-pointer"
+                          >
+                            {deletingId === s.id ? (
+                              <Loader2 className="w-4 h-4 animate-spin" />
+                            ) : (
+                              <Trash2 className="w-4 h-4" />
+                            )}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Post Status Composer Modal */}
+      {/* Composer Modal */}
       {composerOpen && (
-        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="w-full max-w-md bg-white dark:bg-[#1B1917] border border-[#EBDCCB] dark:border-[#2C2724] rounded-3xl p-6 shadow-xl space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="font-display font-bold text-lg">Post 24h Status</h3>
@@ -334,12 +311,14 @@ export const StatusView: React.FC<StatusViewProps> = ({
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-[#FFF8F0] dark:bg-[#141210] border border-[#EBDCCB] dark:border-[#2C2724]">
+            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-[#FFF8F0] dark:bg-[#141210] border border-[#EBDCCB] dark:border-[#2C2724]">
               <button
                 type="button"
                 onClick={() => setStatusType('text')}
                 className={`py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer ${
-                  statusType === 'text' ? 'solar-gradient text-white' : 'text-[#5C544E] dark:text-[#A89F97]'
+                  statusType === 'text'
+                    ? 'solar-gradient text-white'
+                    : 'text-[#5C544E] dark:text-[#A89F97]'
                 }`}
               >
                 <TypeIcon className="w-4 h-4" />
@@ -349,7 +328,9 @@ export const StatusView: React.FC<StatusViewProps> = ({
                 type="button"
                 onClick={() => setStatusType('image')}
                 className={`py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer ${
-                  statusType === 'image' ? 'solar-gradient text-white' : 'text-[#5C544E] dark:text-[#A89F97]'
+                  statusType === 'image'
+                    ? 'solar-gradient text-white'
+                    : 'text-[#5C544E] dark:text-[#A89F97]'
                 }`}
               >
                 <ImageIcon className="w-4 h-4" />
@@ -361,7 +342,7 @@ export const StatusView: React.FC<StatusViewProps> = ({
               {statusType === 'text' ? (
                 <>
                   <div
-                    className="rounded-2xl p-6 min-h-[180px] flex items-center justify-center"
+                    className="rounded-2xl p-6 min-h-[190px] flex items-center justify-center"
                     style={{ backgroundColor: bgColorHex }}
                   >
                     <textarea
@@ -369,13 +350,13 @@ export const StatusView: React.FC<StatusViewProps> = ({
                       maxLength={500}
                       value={text}
                       onChange={(e) => setText(e.target.value)}
-                      placeholder="What's happening right now?"
+                      placeholder="Share what's on your mind..."
                       className="w-full bg-transparent text-white placeholder:text-white/70 font-display font-bold text-lg text-center focus:outline-none resize-none"
                     />
                   </div>
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-semibold text-[#5C544E] dark:text-[#A89F97]">
-                      Background
+                      Backdrop
                     </span>
                     <div className="flex items-center gap-2">
                       {STATUS_BG_SWATCHES.map((swatch) => (
@@ -430,7 +411,7 @@ export const StatusView: React.FC<StatusViewProps> = ({
                     maxLength={500}
                     value={text}
                     onChange={(e) => setText(e.target.value)}
-                    placeholder="Add an optional caption..."
+                    placeholder="Optional caption..."
                     className="w-full px-3.5 py-2.5 rounded-xl bg-[#FFF8F0] dark:bg-[#141210] border border-[#EBDCCB] dark:border-[#2C2724] text-sm focus:outline-none focus:border-[#FF5C28]"
                   />
                 </div>
@@ -438,7 +419,7 @@ export const StatusView: React.FC<StatusViewProps> = ({
 
               <div className="text-xs text-[#6B625B] dark:text-[#A89F97]">
                 Shared with {Math.max(0, linkedUserIds.length - 1)} linked{' '}
-                {linkedUserIds.length - 1 === 1 ? 'contact' : 'contacts'} for 24h.
+                {linkedUserIds.length - 1 === 1 ? 'friend' : 'friends'} for 24 hours.
               </div>
 
               <div className="flex justify-end gap-2">
@@ -455,7 +436,7 @@ export const StatusView: React.FC<StatusViewProps> = ({
                   className="px-5 py-2 rounded-xl solar-gradient text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
                 >
                   {posting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                  <span>Share Status</span>
+                  <span>Publish Status</span>
                 </button>
               </div>
             </form>
@@ -463,91 +444,68 @@ export const StatusView: React.FC<StatusViewProps> = ({
         </div>
       )}
 
-      {/* Full Status Viewer Modal */}
+      {/* Full Preview Modal */}
       {viewingStatus && (
-        <div className="fixed inset-0 z-50 bg-black/90 flex items-center justify-center p-4">
+        <div
+          onClick={() => setViewingStatus(null)}
+          className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4"
+        >
           <div
-            className="relative w-full max-w-md rounded-3xl overflow-hidden shadow-2xl flex flex-col min-h-[460px] max-h-[88vh]"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-3xl overflow-hidden shadow-2xl border border-white/10"
             style={
               viewingStatus.statusType === 'image'
-                ? { backgroundColor: '#141414' }
+                ? { backgroundColor: '#11100F' }
                 : { backgroundColor: viewingStatus.bgColorHex || '#FF5C28' }
             }
           >
-            {/* Top Viewer Bar */}
-            <div className="relative z-10 p-4 bg-gradient-to-b from-black/65 to-transparent flex items-center justify-between gap-3 text-white">
+            <div className="p-4 flex items-center justify-between bg-black/30 text-white">
               <div className="flex items-center gap-2.5 min-w-0">
                 <Avatar
                   photoData={viewingStatus.authorPhotoData}
-                  name={viewingStatus.displayName}
+                  name={cleanUsernameValue(viewingStatus.username) || 'Y'}
                   size="sm"
                 />
                 <div className="min-w-0">
-                  <div className="font-display font-bold text-sm truncate">
-                    {viewingStatus.displayName}
+                  <div className="font-mono font-bold text-sm truncate">
+                    {toUsernameLabel(viewingStatus.username)}
                   </div>
-                  <div className="text-[11px] opacity-80">
-                    @{viewingStatus.username} · {formatRelativeTime(viewingStatus.createdAt)}
+                  <div className="text-[11px] text-white/75">
+                    {formatRelativeTime(viewingStatus.createdAt)}
                   </div>
                 </div>
               </div>
-
-              <div className="flex items-center gap-1.5 shrink-0">
-                {viewingStatus.userId === currentUser.userId && (
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteStatus(viewingStatus)}
-                    disabled={deletingId === viewingStatus.id}
-                    aria-label="Delete status"
-                    className="w-9 h-9 rounded-full bg-white/15 hover:bg-red-500/80 flex items-center justify-center cursor-pointer"
-                  >
-                    {deletingId === viewingStatus.id ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    ) : (
-                      <Trash2 className="w-4 h-4" />
-                    )}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setViewingStatus(null)}
-                  aria-label="Close status"
-                  className="w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => setViewingStatus(null)}
+                aria-label="Close"
+                className="w-9 h-9 rounded-full bg-white/15 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
 
-            {/* Body */}
-            <div className="flex-1 flex items-center justify-center p-6 relative">
-              {viewingStatus.statusType === 'image' && viewingStatus.mediaData ? (
+            {viewingStatus.statusType === 'image' && viewingStatus.mediaData ? (
+              <div className="relative">
                 <img
                   src={toImageSrc(viewingStatus.mediaData)}
-                  alt="Status photo"
+                  alt="Status"
                   referrerPolicy="no-referrer"
-                  className="max-h-[60vh] w-auto object-contain rounded-2xl"
+                  className="w-full max-h-[65vh] object-contain bg-black"
                 />
-              ) : (
-                <p className="text-white font-display font-bold text-2xl text-center leading-snug whitespace-pre-wrap break-words">
+                {viewingStatus.text && (
+                  <p className="p-4 text-sm text-white bg-black/55 text-center">
+                    {viewingStatus.text}
+                  </p>
+                )}
+              </div>
+            ) : (
+              <div className="min-h-[300px] p-8 flex items-center justify-center">
+                <p className="text-white font-display font-bold text-2xl text-center leading-snug">
                   {viewingStatus.text}
                 </p>
-              )}
-            </div>
-
-            {/* Bottom Caption + View Counter */}
-            <div className="relative z-10 p-4 bg-gradient-to-t from-black/70 to-transparent text-white space-y-2">
-              {viewingStatus.statusType === 'image' && viewingStatus.text && (
-                <p className="text-sm text-center font-medium">{viewingStatus.text}</p>
-              )}
-              <div className="flex items-center justify-center gap-1.5 text-xs font-mono tabular-nums opacity-85">
-                <Eye className="w-3.5 h-3.5" />
-                <span>
-                  {viewingStatus.viewedBy?.length || 0}{' '}
-                  {(viewingStatus.viewedBy?.length || 0) === 1 ? 'view' : 'views'}
-                </span>
               </div>
-            </div>
+            )}
           </div>
         </div>
       )}

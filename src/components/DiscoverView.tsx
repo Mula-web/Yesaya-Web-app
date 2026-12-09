@@ -21,19 +21,24 @@ import {
   MessageCircle,
   Search,
   Send,
+  Sparkles,
   UserCheck,
   UserPlus,
   Users,
   X,
 } from 'lucide-react';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { openOrCreateDirectChat } from '../lib/chats';
 import { formatRelativeTime, haversineDistanceKm, requestBrowserLocation } from '../lib/geo';
+import { cleanUsernameValue, toUsernameLabel } from '../lib/identity';
+import type { SavedLinkNamesMap } from '../lib/savedLinks';
 import type { LinkRequest, UserProfile } from '../types/yesaya';
 import { Avatar } from './Avatar';
 
 interface DiscoverViewProps {
   currentUser: UserProfile;
   linkRequests: LinkRequest[];
+  savedLinkNames?: SavedLinkNamesMap;
   initialSearch?: string;
   onOpenChat: (chatId: string) => void;
   onProfileLocationUpdated?: (lat: number, lng: number) => void;
@@ -46,6 +51,7 @@ const RADIUS_PRESETS = [5, 15, 30, 60];
 export const DiscoverView: React.FC<DiscoverViewProps> = ({
   currentUser,
   linkRequests,
+  savedLinkNames = {},
   initialSearch = '',
   onOpenChat,
   onProfileLocationUpdated,
@@ -60,9 +66,9 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
   );
   const [locUpdating, setLocUpdating] = useState(false);
 
-  // Link request modal state
   const [targetUser, setTargetUser] = useState<UserProfile | null>(null);
   const [introMessage, setIntroMessage] = useState('');
+  const [draftingAi, setDraftingAi] = useState(false);
   const [sendingRequest, setSendingRequest] = useState(false);
   const [busyActionId, setBusyActionId] = useState<string | null>(null);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
@@ -73,7 +79,6 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
     }
   }, [initialSearch]);
 
-  // Real-time listener for discoverable users
   useEffect(() => {
     setLoadingUsers(true);
     const q = query(
@@ -124,7 +129,6 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
     [linkRequests],
   );
 
-  // Map otherUid -> LinkRequest
   const requestByOtherUid = useMemo(() => {
     const map = new Map<string, LinkRequest>();
     for (const req of linkRequests) {
@@ -177,10 +181,9 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
         }
         if (!q) return true;
         const matchesHandle = (u.username || '').toLowerCase().includes(q);
-        const matchesName = (u.displayName || '').toLowerCase().includes(q);
         const matchesLocation = (u.locationName || '').toLowerCase().includes(q);
         const matchesInterest = (u.interestsLower || []).some((i) => i.includes(q));
-        return matchesHandle || matchesName || matchesLocation || matchesInterest;
+        return matchesHandle || matchesLocation || matchesInterest;
       })
       .sort((a, b) => {
         if (b.shared.length !== a.shared.length) {
@@ -189,7 +192,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
         if (a.distanceKm !== null && b.distanceKm !== null) {
           return a.distanceKm - b.distanceKm;
         }
-        return (a.user.displayName || '').localeCompare(b.user.displayName || '');
+        return (a.user.username || '').localeCompare(b.user.username || '');
       });
   }, [
     discoverableUsers,
@@ -221,35 +224,76 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
   };
 
   const openDirectChatForPair = async (otherUid: string, otherName: string) => {
-    const [uid1, uid2] = [currentUser.userId, otherUid].sort();
-    const chatId = `dm_${uid1}_${uid2}`;
+    setFeedbackError(null);
     try {
-      const chatRef = doc(db, 'chats', chatId);
-      const chatSnap = await getDoc(chatRef);
-      if (!chatSnap.exists()) {
-        await setDoc(chatRef, {
-          type: 'direct',
-          title: '',
-          description: '',
-          memberUids: [uid1, uid2],
-          adminUids: [uid1, uid2],
-          memberNames: {
-            [currentUser.userId]: currentUser.displayName,
-            [otherUid]: otherName,
-          },
-          lastMessageText: '',
-          lastMessageType: 'none',
-          lastMessageSenderId: '',
-          lastMessageAt: serverTimestamp(),
-          createdBy: currentUser.userId,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
+      const chatId = await openOrCreateDirectChat({
+        currentUser,
+        otherUid,
+        otherName,
+      });
       onOpenChat(chatId);
-    } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, `chats/${chatId}`, { rethrow: false });
+    } catch {
       setFeedbackError('Could not open direct chat.');
+    }
+  };
+
+  const openLinkModal = (u: UserProfile, shared: string[]) => {
+    const handle = toUsernameLabel(u.username);
+    setTargetUser(u);
+    setIntroMessage(
+      shared.length > 0
+        ? `Hey ${handle}! Looks like we're both into ${shared.slice(0, 2).join(' & ')}. Let's link on yesaya!`
+        : `Hey ${handle}! Would love to connect on yesaya.`,
+    );
+  };
+
+  const handleDraftIntroWithAi = async () => {
+    if (!targetUser || draftingAi) return;
+    setDraftingAi(true);
+    try {
+      const shared = (targetUser.interests || []).filter((i) =>
+        currentInterestsLower.has(i.toLowerCase()),
+      );
+      const targetHandle = toUsernameLabel(targetUser.username);
+      const prompt = `Write one short, friendly, natural 1-2 sentence intro message (under 220 characters, no quotes, no hashtags) to send to ${targetHandle}. Their bio: "${targetUser.bio || 'not set'}". Shared interests: ${shared.join(', ') || 'none listed'}.`;
+      const response = await fetch('/api/skumo-ai', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          messages: [{ role: 'user', text: prompt }],
+          userContext: {
+            displayName: toUsernameLabel(currentUser.username),
+            username: currentUser.username,
+            interests: currentUser.interests,
+          },
+        }),
+      });
+      if (!response.ok || !response.body) return;
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let assembled = '';
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() || '';
+        for (const line of lines) {
+          if (!line.startsWith('data: ')) continue;
+          try {
+            const parsed = JSON.parse(line.slice(6).trim()) as { text?: string };
+            if (parsed.text) {
+              assembled += parsed.text;
+              setIntroMessage(assembled.slice(0, 500));
+            }
+          } catch {
+            // ignore partial
+          }
+        }
+      }
+    } finally {
+      setDraftingAi(false);
     }
   };
 
@@ -275,9 +319,9 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
         toUserId: targetUser.userId,
         memberUids: [currentUser.userId, targetUser.userId],
         fromUsername: currentUser.username,
-        fromDisplayName: currentUser.displayName,
+        fromDisplayName: currentUser.username,
         toUsername: targetUser.username,
-        toDisplayName: targetUser.displayName,
+        toDisplayName: targetUser.username,
         sharedInterests,
         introMessage: message,
         status: 'pending',
@@ -315,7 +359,13 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
         const [uid1, uid2] = [req.fromUserId, req.toUserId].sort();
         const chatId = `dm_${uid1}_${uid2}`;
         const chatRef = doc(db, 'chats', chatId);
-        const existingChat = await getDoc(chatRef);
+        let chatExists = false;
+        try {
+          const existingChat = await getDoc(chatRef);
+          chatExists = existingChat.exists();
+        } catch {
+          chatExists = false;
+        }
 
         const batch = writeBatch(db);
         batch.update(doc(db, 'linkRequests', req.id), {
@@ -323,7 +373,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
           updatedAt: serverTimestamp(),
         });
 
-        if (!existingChat.exists()) {
+        if (!chatExists) {
           batch.set(chatRef, {
             type: 'direct',
             title: '',
@@ -331,8 +381,8 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
             memberUids: [uid1, uid2],
             adminUids: [uid1, uid2],
             memberNames: {
-              [req.fromUserId]: req.fromDisplayName,
-              [req.toUserId]: req.toDisplayName,
+              [req.fromUserId]: toUsernameLabel(req.fromUsername, req.fromDisplayName),
+              [req.toUserId]: toUsernameLabel(req.toUsername, req.toDisplayName),
             },
             lastMessageText: '',
             lastMessageType: 'none',
@@ -343,7 +393,15 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
             updatedAt: serverTimestamp(),
           });
         }
-        await batch.commit();
+        try {
+          await batch.commit();
+        } catch {
+          // Ensure Link acceptance succeeds even if chat doc already exists or rules limit batch chat create
+          await updateDoc(doc(db, 'linkRequests', req.id), {
+            status: 'accepted',
+            updatedAt: serverTimestamp(),
+          });
+        }
       } else {
         await updateDoc(doc(db, 'linkRequests', req.id), {
           status: 'declined',
@@ -362,18 +420,18 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
 
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-      {/* Header & Sub-tabs */}
-      <div className="shrink-0 px-4 sm:px-6 pt-5 pb-4 bg-white/80 dark:bg-[#1B1917]/80 backdrop-blur-md border-b border-[#EFE1D1] dark:border-[#2C2724]">
+      {/* Header & Controls */}
+      <header className="shrink-0 px-4 sm:px-8 py-4 bg-white/85 dark:bg-[#1B1917]/85 backdrop-blur-md border-b border-[#EFE1D1] dark:border-[#2C2724]">
         <div className="max-w-5xl mx-auto space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h1 className="font-display text-2xl font-extrabold tracking-tight">Discover</h1>
-              <p className="text-xs sm:text-sm text-[#6B625B] dark:text-[#A89F97]">
-                Find people by shared interests or @username
+              <p className="text-xs text-[#6B625B] dark:text-[#A89F97]">
+                Find people nearby who share your interests
               </p>
             </div>
 
-            <div className="flex items-center gap-1 p-1 rounded-2xl bg-[#FFF8F0] dark:bg-[#141210] border border-[#EBDCCB] dark:border-[#2C2724]">
+            <div className="flex items-center gap-1 p-1 rounded-2xl bg-[#FFF8F0] dark:bg-[#141210] border border-[#EFE1D1] dark:border-[#2C2724]">
               {(
                 [
                   { id: 'explore', label: 'Explore' },
@@ -395,19 +453,19 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                     key={tab.id}
                     type="button"
                     onClick={() => setSubTab(tab.id)}
-                    className={`min-h-[36px] px-3.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                    className={`min-h-[36px] px-3.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
                       active
                         ? 'solar-gradient text-white shadow-xs'
-                        : 'text-[#5C544E] dark:text-[#B5ABA2] hover:text-[#141414] dark:hover:text-[#F7F2EC]'
+                        : 'text-[#5C544E] dark:text-[#A89F97] hover:text-[#141414] dark:hover:text-[#F7F2EC]'
                     }`}
                   >
                     <span>{tab.label}</span>
                     {'count' in tab && tab.count !== undefined && tab.count > 0 && (
                       <span
-                        className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono tabular-nums ${
+                        className={`px-1.5 rounded-full text-[10px] font-mono tabular-nums ${
                           active
                             ? 'bg-white/25 text-white'
-                            : 'bg-[#FFD9C2] text-[#B9380E] dark:bg-[#3B2318] dark:text-[#FF9D78]'
+                            : 'bg-[#FFD9C2] text-[#9E2F0A] dark:bg-[#3B2318] dark:text-[#FFB394]'
                         }`}
                       >
                         {tab.count}
@@ -421,7 +479,6 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
 
           {subTab === 'explore' && (
             <div className="space-y-3">
-              {/* Search & Anywhere toggle */}
               <div className="flex flex-col sm:flex-row gap-2.5">
                 <div className="relative flex-1">
                   <Search className="w-4 h-4 text-[#6B625B] absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -429,15 +486,15 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search interests, @username, name, or city..."
-                    className="w-full pl-10 pr-9 py-2.5 rounded-2xl bg-[#FFF8F0] dark:bg-[#141210] border border-[#EBDCCB] dark:border-[#2C2724] text-sm focus:outline-none focus:border-[#FF5C28]"
+                    placeholder="Search by @username, name, interest, or city..."
+                    className="w-full pl-9 pr-8 py-2.5 rounded-2xl bg-[#FFF8F0] dark:bg-[#141210] border border-[#EBDCCB] dark:border-[#2C2724] text-sm focus:outline-none focus:border-[#FF5C28]"
                   />
                   {searchQuery && (
                     <button
                       type="button"
                       onClick={() => setSearchQuery('')}
                       aria-label="Clear search"
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-[#6B625B] hover:text-[#141414] cursor-pointer"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#6B625B] cursor-pointer"
                     >
                       <X className="w-4 h-4" />
                     </button>
@@ -447,10 +504,10 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setAnywhere((prev) => !prev)}
-                  className={`min-h-[42px] px-4 py-2 rounded-2xl border text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer shrink-0 ${
+                  className={`min-h-[40px] px-4 py-2 rounded-2xl text-xs font-bold flex items-center justify-center gap-1.5 border transition-colors cursor-pointer shrink-0 ${
                     anywhere
                       ? 'solar-gradient text-white border-transparent'
-                      : 'bg-[#FFF8F0] dark:bg-[#141210] border-[#EBDCCB] dark:border-[#2C2724] text-[#5C544E] dark:text-[#B5ABA2]'
+                      : 'bg-[#FFF8F0] dark:bg-[#141210] border-[#EBDCCB] dark:border-[#2C2724] text-[#5C544E] dark:text-[#A89F97]'
                   }`}
                 >
                   <Globe className="w-4 h-4" />
@@ -458,17 +515,16 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                 </button>
               </div>
 
-              {/* Haversine Radius Controls */}
               {!anywhere && (
-                <div className="flex flex-wrap items-center gap-3 pt-0.5">
+                <div className="flex flex-wrap items-center gap-3">
                   {typeof currentUser.latitude !== 'number' ? (
                     <div className="flex flex-wrap items-center gap-2 text-xs text-[#6B625B] dark:text-[#A89F97]">
-                      <span>Enable location to filter by nearby km radius.</span>
+                      <span>Enable location to filter by distance:</span>
                       <button
                         type="button"
                         onClick={handleEnableLocation}
                         disabled={locUpdating}
-                        className="px-3 py-1.5 rounded-xl bg-[#FFD9C2] dark:bg-[#3B2318] text-[#B9380E] dark:text-[#FF9D78] font-semibold flex items-center gap-1 cursor-pointer"
+                        className="px-3 py-1.5 rounded-xl bg-[#FFD9C2] dark:bg-[#3B2318] text-[#9E2F0A] dark:text-[#FFB394] font-bold flex items-center gap-1.5 cursor-pointer"
                       >
                         {locUpdating ? (
                           <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -480,7 +536,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                     </div>
                   ) : (
                     <>
-                      <div className="flex items-center gap-2.5 flex-1 min-w-[200px]">
+                      <div className="flex items-center gap-2.5 flex-1 min-w-[200px] max-w-xs">
                         <MapPin className="w-4 h-4 text-[#FF5C28] shrink-0" />
                         <input
                           type="range"
@@ -490,7 +546,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                           onChange={(e) => setRadiusKm(Number(e.target.value))}
                           className="flex-1 accent-[#FF5C28] cursor-pointer"
                         />
-                        <span className="text-xs font-mono tabular-nums font-bold text-[#FF5C28] w-14 text-right">
+                        <span className="text-xs font-mono tabular-nums font-bold text-[#FF5C28] w-12 text-right">
                           {radiusKm} km
                         </span>
                       </div>
@@ -500,9 +556,9 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                             key={preset}
                             type="button"
                             onClick={() => setRadiusKm(preset)}
-                            className={`px-2.5 py-1 rounded-xl text-[11px] font-mono tabular-nums font-semibold cursor-pointer transition-colors ${
+                            className={`px-2.5 py-1 rounded-xl text-[11px] font-mono tabular-nums font-semibold cursor-pointer ${
                               radiusKm === preset
-                                ? 'bg-[#FFD9C2] text-[#B9380E] dark:bg-[#3B2318] dark:text-[#FF9D78]'
+                                ? 'bg-[#FFD9C2] text-[#9E2F0A] dark:bg-[#3B2318] dark:text-[#FFB394]'
                                 : 'bg-[#FFF8F0] dark:bg-[#141210] border border-[#EBDCCB] dark:border-[#2C2724] text-[#6B625B] dark:text-[#A89F97]'
                             }`}
                           >
@@ -517,11 +573,11 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
             </div>
           )}
         </div>
-      </div>
+      </header>
 
-      {/* Scrollable Content */}
-      <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 py-5">
-        <div className="max-w-5xl mx-auto space-y-4">
+      {/* Main Content */}
+      <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-8 py-6">
+        <div className="max-w-5xl mx-auto space-y-5">
           {feedbackError && (
             <div className="p-3.5 rounded-2xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 text-sm text-red-700 dark:text-red-300 flex items-center justify-between gap-3">
               <span>{feedbackError}</span>
@@ -535,28 +591,27 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
             </div>
           )}
 
-          {/* EXPLORE SUB-TAB */}
           {subTab === 'explore' && (
             <>
               {loadingUsers ? (
                 <div className="py-16 flex flex-col items-center justify-center gap-3 text-[#6B625B] dark:text-[#A89F97]">
                   <Loader2 className="w-6 h-6 animate-spin text-[#FF5C28]" />
-                  <span className="text-sm">Finding people nearby...</span>
+                  <span className="text-sm">Loading people nearby...</span>
                 </div>
               ) : filteredExploreUsers.length === 0 ? (
                 <div className="bg-white dark:bg-[#1B1917] border border-[#EFE1D1] dark:border-[#2C2724] rounded-3xl p-10 text-center space-y-3">
-                  <div className="w-12 h-12 rounded-2xl bg-[#FFD9C2]/60 dark:bg-[#3B2318] text-[#FF5C28] flex items-center justify-center mx-auto">
+                  <div className="w-12 h-12 rounded-2xl bg-[#FFD9C2]/65 dark:bg-[#3B2318] text-[#FF5C28] flex items-center justify-center mx-auto">
                     <Compass className="w-6 h-6" />
                   </div>
                   <h2 className="font-display text-lg font-bold">No matching profiles yet</h2>
                   <p className="text-sm text-[#6B625B] dark:text-[#A89F97] max-w-md mx-auto">
-                    Try expanding your radius, switching to Anywhere, or clearing your search filter.
+                    Try increasing your search radius, switching to Anywhere, or clearing your search filter.
                   </p>
                   {!anywhere && (
                     <button
                       type="button"
                       onClick={() => setAnywhere(true)}
-                      className="px-4 py-2 rounded-xl solar-gradient text-white text-xs font-semibold cursor-pointer"
+                      className="px-4 py-2 rounded-xl solar-gradient text-white text-xs font-bold cursor-pointer"
                     >
                       Search Anywhere
                     </button>
@@ -575,60 +630,92 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                     return (
                       <article
                         key={u.userId}
-                        className="bg-white dark:bg-[#1B1917] border border-[#EFE1D1] dark:border-[#2C2724] rounded-3xl p-5 flex flex-col justify-between gap-4 shadow-xs"
+                        className="bg-white dark:bg-[#1B1917] border border-[#EFE1D1] dark:border-[#2C2724] rounded-3xl p-5 flex flex-col justify-between gap-4 shadow-2xs"
                       >
                         <div className="space-y-3">
-                          <div className="flex items-start gap-3.5">
-                            <Avatar
-                              photoData={u.photoData}
-                              name={u.displayName}
-                              size="lg"
-                            />
-                            <div className="min-w-0 flex-1">
-                              <h3 className="font-display font-bold text-base truncate">
-                                {u.displayName}
-                              </h3>
-                              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#6B625B] dark:text-[#A89F97]">
-                                <span className="font-mono">@{u.username}</span>
-                                {u.locationName && (
-                                  <>
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="flex items-center gap-3 min-w-0">
+                              <Avatar
+                                photoData={u.photoData}
+                                name={cleanUsernameValue(u.username) || 'Y'}
+                                size="lg"
+                              />
+                              <div className="min-w-0">
+                                <h3 className="font-mono font-bold text-base truncate">
+                                  {toUsernameLabel(u.username)}
+                                </h3>
+                                <div className="flex flex-wrap items-center gap-x-1.5 text-xs text-[#6B625B] dark:text-[#A89F97] mt-0.5">
+                                  {u.locationName && <span>{u.locationName}</span>}
+                                  {u.locationName && distanceKm !== null && (
                                     <span aria-hidden="true">·</span>
-                                    <span>{u.locationName}</span>
-                                  </>
-                                )}
-                                {distanceKm !== null && (
-                                  <>
-                                    <span aria-hidden="true">·</span>
-                                    <span className="font-mono tabular-nums text-[#FF5C28] font-medium">
+                                  )}
+                                  {distanceKm !== null && (
+                                    <span className="font-mono tabular-nums text-[#FF5C28] font-semibold">
                                       {distanceKm < 1
-                                        ? '< 1 km'
-                                        : `${Math.round(distanceKm)} km`}
+                                        ? '<1 km away'
+                                        : `${Math.round(distanceKm)} km away`}
                                     </span>
-                                  </>
-                                )}
+                                  )}
+                                </div>
                               </div>
                             </div>
+
+                            {isLinked ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openDirectChatForPair(u.userId, toUsernameLabel(u.username))
+                                }
+                                className="px-3.5 py-2 rounded-xl bg-[#FFD9C2] dark:bg-[#3B2318] text-[#9E2F0A] dark:text-[#FFB394] text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0"
+                              >
+                                <MessageCircle className="w-3.5 h-3.5" />
+                                <span>Chat</span>
+                              </button>
+                            ) : isPendingOutgoing ? (
+                              <span className="px-3 py-1.5 rounded-xl bg-[#FFF8F0] dark:bg-[#141210] border border-[#EBDCCB] dark:border-[#2C2724] text-xs font-semibold text-[#6B625B] dark:text-[#A89F97] shrink-0">
+                                Requested
+                              </span>
+                            ) : isPendingIncoming && rel ? (
+                              <button
+                                type="button"
+                                onClick={() => handleRespondToRequest(rel, 'accepted')}
+                                disabled={busyActionId === rel.id}
+                                className="px-3.5 py-2 rounded-xl solar-gradient text-white text-xs font-bold flex items-center gap-1 cursor-pointer shrink-0"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                                <span>Accept</span>
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => openLinkModal(u, shared)}
+                                className="px-3.5 py-2 rounded-xl solar-gradient text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0"
+                              >
+                                <UserPlus className="w-3.5 h-3.5" />
+                                <span>Link</span>
+                              </button>
+                            )}
                           </div>
 
                           {u.bio && (
-                            <p className="text-sm text-[#423B36] dark:text-[#D1C9C2] leading-relaxed line-clamp-2">
+                            <p className="text-sm text-[#3E3732] dark:text-[#CFC7BF] leading-relaxed">
                               {u.bio}
                             </p>
                           )}
 
                           {u.interests && u.interests.length > 0 && (
                             <div className="flex flex-wrap gap-1.5">
-                              {u.interests.slice(0, 8).map((interest) => {
+                              {u.interests.map((interest) => {
                                 const isShared = shared.some(
                                   (s) => s.toLowerCase() === interest.toLowerCase(),
                                 );
                                 return (
                                   <span
                                     key={interest}
-                                    className={`px-2.5 py-1 rounded-xl text-xs font-medium ${
+                                    className={`px-2.5 py-1 rounded-xl text-xs font-semibold ${
                                       isShared
-                                        ? 'bg-[#FFD9C2] text-[#9E2F0A] dark:bg-[#3B2318] dark:text-[#FFB394] font-semibold'
-                                        : 'bg-[#FFF8F0] dark:bg-[#141210] text-[#5C544E] dark:text-[#A89F97]'
+                                        ? 'bg-[#FFD9C2] text-[#9E2F0A] dark:bg-[#3B2318] dark:text-[#FFB394]'
+                                        : 'bg-[#FFF8F0] dark:bg-[#141210] border border-[#EFE1D1] dark:border-[#2C2724] text-[#5C544E] dark:text-[#A89F97]'
                                     }`}
                                   >
                                     {interest}
@@ -636,55 +723,6 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                                 );
                               })}
                             </div>
-                          )}
-                        </div>
-
-                        <div className="pt-2 border-t border-[#F4E9DC] dark:border-[#282320] flex items-center justify-between gap-3">
-                          <span className="text-xs text-[#6B625B] dark:text-[#A89F97]">
-                            {shared.length > 0
-                              ? `${shared.length} shared ${shared.length === 1 ? 'interest' : 'interests'}`
-                              : 'Discoverable member'}
-                          </span>
-
-                          {isLinked ? (
-                            <button
-                              type="button"
-                              onClick={() => openDirectChatForPair(u.userId, u.displayName)}
-                              className="px-4 py-2 rounded-xl bg-[#FFD9C2] dark:bg-[#3B2318] text-[#9E2F0A] dark:text-[#FFB394] text-xs font-bold flex items-center gap-1.5 hover:opacity-90 cursor-pointer"
-                            >
-                              <MessageCircle className="w-3.5 h-3.5" />
-                              <span>Message</span>
-                            </button>
-                          ) : isPendingOutgoing ? (
-                            <span className="px-3.5 py-2 rounded-xl bg-[#FFF8F0] dark:bg-[#141210] border border-[#EBDCCB] dark:border-[#2C2724] text-xs font-semibold text-[#6B625B] dark:text-[#A89F97]">
-                              Request Sent
-                            </span>
-                          ) : isPendingIncoming && rel ? (
-                            <button
-                              type="button"
-                              onClick={() => handleRespondToRequest(rel, 'accepted')}
-                              disabled={busyActionId === rel.id}
-                              className="px-4 py-2 rounded-xl solar-gradient text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-                            >
-                              <Check className="w-3.5 h-3.5" />
-                              <span>Accept Link</span>
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setTargetUser(u);
-                                setIntroMessage(
-                                  shared.length > 0
-                                    ? `Hey ${u.displayName}! Looks like we both enjoy ${shared.slice(0, 2).join(' & ')}. Let's link on Yesaya!`
-                                    : `Hey ${u.displayName}! Would love to connect on Yesaya.`,
-                                );
-                              }}
-                              className="px-4 py-2 rounded-xl solar-gradient text-white text-xs font-bold flex items-center gap-1.5 shadow-xs hover:opacity-95 cursor-pointer"
-                            >
-                              <UserPlus className="w-3.5 h-3.5" />
-                              <span>Link</span>
-                            </button>
                           )}
                         </div>
                       </article>
@@ -695,7 +733,6 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
             </>
           )}
 
-          {/* REQUESTS SUB-TAB */}
           {subTab === 'requests' && (
             <div className="space-y-6">
               <section className="space-y-3">
@@ -716,16 +753,13 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                         <div className="flex items-start gap-3.5 min-w-0">
                           <Avatar
                             photoData={req.fromPhotoData}
-                            name={req.fromDisplayName}
+                            name={cleanUsernameValue(req.fromUsername) || 'Y'}
                             size="md"
                           />
                           <div className="min-w-0 space-y-1">
                             <div className="flex flex-wrap items-center gap-x-2">
-                              <span className="font-display font-bold text-sm">
-                                {req.fromDisplayName}
-                              </span>
-                              <span className="text-xs font-mono text-[#6B625B] dark:text-[#A89F97]">
-                                @{req.fromUsername}
+                              <span className="font-mono font-bold text-sm">
+                                {toUsernameLabel(req.fromUsername, req.fromDisplayName)}
                               </span>
                               <span className="text-xs text-[#6B625B] dark:text-[#A89F97]">
                                 · {formatRelativeTime(req.createdAt)}
@@ -735,7 +769,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                               {req.introMessage}
                             </p>
                             {req.sharedInterests && req.sharedInterests.length > 0 && (
-                              <div className="text-xs text-[#FF5C28] font-medium">
+                              <div className="text-xs text-[#FF5C28] font-semibold">
                                 Shared: {req.sharedInterests.join(' · ')}
                               </div>
                             )}
@@ -747,7 +781,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                             type="button"
                             onClick={() => handleRespondToRequest(req, 'declined')}
                             disabled={busyActionId === req.id}
-                            className="min-h-[40px] px-4 py-2 rounded-xl border border-[#EBDCCB] dark:border-[#2C2724] text-xs font-semibold hover:bg-[#FFF8F0] dark:hover:bg-[#26221F] cursor-pointer"
+                            className="min-h-[40px] px-4 py-2 rounded-xl border border-[#EBDCCB] dark:border-[#2C2724] text-xs font-semibold cursor-pointer"
                           >
                             Decline
                           </button>
@@ -789,20 +823,20 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                         <div className="flex items-center gap-3 min-w-0">
                           <Avatar
                             photoData={req.toPhotoData}
-                            name={req.toDisplayName}
+                            name={cleanUsernameValue(req.toUsername) || 'Y'}
                             size="md"
                           />
                           <div className="min-w-0">
-                            <div className="font-display font-bold text-sm truncate">
-                              {req.toDisplayName}
+                            <div className="font-mono font-bold text-sm truncate">
+                              {toUsernameLabel(req.toUsername, req.toDisplayName)}
                             </div>
-                            <div className="text-xs font-mono text-[#6B625B] dark:text-[#A89F97] truncate">
-                              @{req.toUsername} · Sent {formatRelativeTime(req.createdAt)}
+                            <div className="text-xs text-[#6B625B] dark:text-[#A89F97] truncate">
+                              Sent {formatRelativeTime(req.createdAt)}
                             </div>
                           </div>
                         </div>
                         <span className="px-3 py-1 rounded-xl bg-[#FFF8F0] dark:bg-[#141210] border border-[#EBDCCB] dark:border-[#2C2724] text-xs font-semibold text-[#6B625B] dark:text-[#A89F97] shrink-0">
-                          Pending
+                          Requested
                         </span>
                       </div>
                     ))}
@@ -812,33 +846,36 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
             </div>
           )}
 
-          {/* LINKED SUB-TAB */}
           {subTab === 'linked' && (
             <div className="space-y-3">
               {acceptedRequests.length === 0 ? (
                 <div className="bg-white dark:bg-[#1B1917] border border-[#EFE1D1] dark:border-[#2C2724] rounded-3xl p-10 text-center space-y-3">
-                  <div className="w-12 h-12 rounded-2xl bg-[#FFD9C2]/60 dark:bg-[#3B2318] text-[#FF5C28] flex items-center justify-center mx-auto">
+                  <div className="w-12 h-12 rounded-2xl bg-[#FFD9C2]/65 dark:bg-[#3B2318] text-[#FF5C28] flex items-center justify-center mx-auto">
                     <Users className="w-6 h-6" />
                   </div>
                   <h2 className="font-display text-lg font-bold">No links yet</h2>
                   <p className="text-sm text-[#6B625B] dark:text-[#A89F97] max-w-md mx-auto">
-                    Explore nearby members and send a Link request with an intro message to start chatting.
+                    Explore people nearby and send a Link request to connect and chat.
                   </p>
                   <button
                     type="button"
                     onClick={() => setSubTab('explore')}
-                    className="px-4 py-2 rounded-xl solar-gradient text-white text-xs font-semibold cursor-pointer"
+                    className="px-4 py-2 rounded-xl solar-gradient text-white text-xs font-bold cursor-pointer"
                   >
                     Browse Explore
                   </button>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                   {acceptedRequests.map((req) => {
                     const isSender = req.fromUserId === currentUser.userId;
                     const otherUid = isSender ? req.toUserId : req.fromUserId;
-                    const otherName = isSender ? req.toDisplayName : req.fromDisplayName;
                     const otherUsername = isSender ? req.toUsername : req.fromUsername;
+                    const otherHandle = toUsernameLabel(
+                      otherUsername,
+                      isSender ? req.toDisplayName : req.fromDisplayName,
+                    );
+                    const savedName = savedLinkNames[otherUid];
                     const otherPhoto = isSender ? req.toPhotoData : req.fromPhotoData;
 
                     return (
@@ -847,21 +884,29 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                         className="bg-white dark:bg-[#1B1917] border border-[#EFE1D1] dark:border-[#2C2724] rounded-3xl p-4 flex items-center justify-between gap-3"
                       >
                         <div className="flex items-center gap-3 min-w-0">
-                          <Avatar photoData={otherPhoto} name={otherName} size="md" />
+                          <Avatar
+                            photoData={otherPhoto}
+                            name={savedName || cleanUsernameValue(otherUsername) || 'Y'}
+                            size="md"
+                          />
                           <div className="min-w-0">
-                            <div className="font-display font-bold text-sm truncate flex items-center gap-1.5">
-                              <span>{otherName}</span>
+                            <div
+                              className={`${
+                                savedName ? 'font-display' : 'font-mono'
+                              } font-bold text-sm truncate flex items-center gap-1.5`}
+                            >
+                              <span className="truncate">{savedName || otherHandle}</span>
                               <UserCheck className="w-3.5 h-3.5 text-[#FF5C28] shrink-0" />
                             </div>
                             <div className="text-xs font-mono text-[#6B625B] dark:text-[#A89F97] truncate">
-                              @{otherUsername}
+                              {savedName ? otherHandle : 'Linked contact'}
                             </div>
                           </div>
                         </div>
 
                         <button
                           type="button"
-                          onClick={() => openDirectChatForPair(otherUid, otherName)}
+                          onClick={() => openDirectChatForPair(otherUid, otherHandle)}
                           className="min-h-[38px] px-3.5 py-2 rounded-xl solar-gradient text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0"
                         >
                           <MessageCircle className="w-3.5 h-3.5" />
@@ -885,16 +930,19 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
               <div className="flex items-center gap-3 min-w-0">
                 <Avatar
                   photoData={targetUser.photoData}
-                  name={targetUser.displayName}
+                  name={cleanUsernameValue(targetUser.username) || 'Y'}
                   size="md"
                 />
                 <div className="min-w-0">
                   <h3 className="font-display font-bold text-base truncate">
-                    Link with {targetUser.displayName}
+                    Link with{' '}
+                    <span className="font-mono">{toUsernameLabel(targetUser.username)}</span>
                   </h3>
-                  <p className="text-xs font-mono text-[#6B625B] dark:text-[#A89F97]">
-                    @{targetUser.username}
-                  </p>
+                  {targetUser.locationName && (
+                    <p className="text-xs text-[#6B625B] dark:text-[#A89F97]">
+                      {targetUser.locationName}
+                    </p>
+                  )}
                 </div>
               </div>
               <button
@@ -909,13 +957,23 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
 
             <form onSubmit={handleSendLinkRequest} className="space-y-4">
               <div>
-                <div className="flex items-center justify-between mb-1">
+                <div className="flex items-center justify-between mb-1.5">
                   <label className="text-xs font-semibold text-[#5C544E] dark:text-[#A89F97]">
                     Intro Message
                   </label>
-                  <span className="text-xs font-mono tabular-nums text-[#6B625B]">
-                    {introMessage.length}/500
-                  </span>
+                  <button
+                    type="button"
+                    onClick={handleDraftIntroWithAi}
+                    disabled={draftingAi}
+                    className="inline-flex items-center gap-1 text-xs font-bold text-[#FF5C28] hover:opacity-80 cursor-pointer disabled:opacity-60"
+                  >
+                    {draftingAi ? (
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                    ) : (
+                      <Sparkles className="w-3 h-3" />
+                    )}
+                    <span>Draft with Skumo AI</span>
+                  </button>
                 </div>
                 <textarea
                   rows={3}
@@ -926,6 +984,9 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                   placeholder="Say hello and mention what you'd like to connect over..."
                   className="w-full px-3.5 py-2.5 rounded-2xl bg-[#FFF8F0] dark:bg-[#141210] border border-[#EBDCCB] dark:border-[#2C2724] text-sm focus:outline-none focus:border-[#FF5C28] resize-none"
                 />
+                <div className="text-right text-[11px] font-mono tabular-nums text-[#6B625B] mt-1">
+                  {introMessage.length}/500
+                </div>
               </div>
 
               <div className="flex items-center justify-end gap-2">

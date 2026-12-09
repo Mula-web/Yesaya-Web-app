@@ -5,6 +5,21 @@ interface YesayaLogoProps {
   className?: string;
 }
 
+export const YesayaWordmark: React.FC<{ className?: string }> = ({ className = '' }) => (
+  <span className={`yesaya-small-caps ${className}`.trim()}>yesaya</span>
+);
+
+export function renderWithYesayaSmallCaps(text: string): React.ReactNode {
+  const parts = text.split(/\b(yesaya)\b/gi);
+  return parts.map((part, idx) =>
+    part.toLowerCase() === 'yesaya' ? (
+      <YesayaWordmark key={idx} />
+    ) : (
+      <React.Fragment key={idx}>{part}</React.Fragment>
+    ),
+  );
+}
+
 export const YesayaLogo: React.FC<YesayaLogoProps> = ({ size = 40, className = '' }) => {
   const idSuffix = React.useId().replace(/:/g, '');
   const frameGradId = `yesayaFrameGrad-${idSuffix}`;
@@ -18,7 +33,7 @@ export const YesayaLogo: React.FC<YesayaLogoProps> = ({ size = 40, className = '
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
       className={className}
-      aria-label="Yesaya logo"
+      aria-label="yesaya logo"
     >
       <defs>
         <linearGradient id={frameGradId} x1="4" y1="4" x2="60" y2="60" gradientUnits="userSpaceOnUse">

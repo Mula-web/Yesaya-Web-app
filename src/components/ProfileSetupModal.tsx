@@ -23,14 +23,13 @@ import { requestBrowserLocation } from '../lib/geo';
 import {
   MAX_AVATAR_B64_CHARS,
   MAX_BIO_LENGTH,
-  MAX_DISPLAY_NAME_LENGTH,
   MAX_INTERESTS,
   PRESET_INTERESTS,
   USERNAME_REGEX,
   type UserProfile,
 } from '../types/yesaya';
 import { Avatar } from './Avatar';
-import { YesayaLogo } from './YesayaLogo';
+import { YesayaLogo, YesayaWordmark } from './YesayaLogo';
 
 interface ProfileSetupModalProps {
   firebaseUser: FirebaseUser;
@@ -47,27 +46,10 @@ export const ProfileSetupModal: React.FC<ProfileSetupModalProps> = ({
   onClose,
   onSaved,
 }) => {
-  const defaultUsername = (
-    existingProfile?.username ||
-    firebaseUser.email?.split('@')[0] ||
-    firebaseUser.displayName ||
-    'yesaya_user'
-  )
-    .toLowerCase()
-    .replace(/[^a-z0-9_]/g, '_')
-    .replace(/^_+|_+$/g, '')
-    .slice(0, 24);
-
-  const [username, setUsername] = useState(
-    existingProfile?.username || (defaultUsername.length >= 3 ? defaultUsername : ''),
-  );
+  const [username, setUsername] = useState(existingProfile?.username || '');
   const [usernameStatus, setUsernameStatus] = useState<
     'idle' | 'checking' | 'available' | 'taken' | 'invalid' | 'current'
   >(existingProfile ? 'current' : 'idle');
-
-  const [displayName, setDisplayName] = useState(
-    existingProfile?.displayName || firebaseUser.displayName?.slice(0, MAX_DISPLAY_NAME_LENGTH) || '',
-  );
   const [bio, setBio] = useState(existingProfile?.bio || '');
   const [photoData, setPhotoData] = useState<string | undefined>(existingProfile?.photoData);
   const [interests, setInterests] = useState<string[]>(existingProfile?.interests || []);
@@ -199,11 +181,7 @@ export const ProfileSetupModal: React.FC<ProfileSetupModalProps> = ({
       setError('That @username is already taken. Please pick another.');
       return;
     }
-    const cleanDisplayName = displayName.trim();
-    if (!cleanDisplayName || cleanDisplayName.length > MAX_DISPLAY_NAME_LENGTH) {
-      setError(`Display name is required (max ${MAX_DISPLAY_NAME_LENGTH} characters).`);
-      return;
-    }
+    const cleanDisplayName = cleanUsername;
     const cleanBio = bio.trim();
     if (cleanBio.length > MAX_BIO_LENGTH) {
       setError(`Bio must be ${MAX_BIO_LENGTH} characters or less.`);
@@ -338,7 +316,13 @@ export const ProfileSetupModal: React.FC<ProfileSetupModalProps> = ({
             <YesayaLogo size={36} />
             <div>
               <h2 className="font-display text-lg font-bold text-[#141414] dark:text-[#F7F2EC]">
-                {isOnboarding ? 'Complete your Yesaya profile' : 'Edit Profile'}
+                {isOnboarding ? (
+                  <>
+                    Complete your <YesayaWordmark /> profile
+                  </>
+                ) : (
+                  'Edit Profile'
+                )}
               </h2>
               <p className="text-xs text-[#6B625B] dark:text-[#A89F97]">
                 {isOnboarding
@@ -363,7 +347,7 @@ export const ProfileSetupModal: React.FC<ProfileSetupModalProps> = ({
           {/* Avatar + Name + Username */}
           <div className="flex flex-col sm:flex-row gap-5 items-start sm:items-center">
             <div className="relative shrink-0">
-              <Avatar photoData={photoData} name={displayName || username} size="xl" />
+              <Avatar photoData={photoData} name={username || 'Y'} size="xl" />
               <label className="absolute -bottom-1 -right-1 w-8 h-8 rounded-full solar-gradient text-white flex items-center justify-center shadow-md cursor-pointer hover:opacity-95 transition-opacity">
                 {photoLoading ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
@@ -380,20 +364,6 @@ export const ProfileSetupModal: React.FC<ProfileSetupModalProps> = ({
             </div>
 
             <div className="flex-1 w-full space-y-3">
-              <div>
-                <label className="block text-xs font-semibold text-[#5C544E] dark:text-[#A89F97] mb-1">
-                  Display Name
-                </label>
-                <input
-                  type="text"
-                  required
-                  maxLength={MAX_DISPLAY_NAME_LENGTH}
-                  value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value)}
-                  placeholder="Your name"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#FFF8F0] dark:bg-[#141210] border border-[#EBDCCB] dark:border-[#2C2724] text-sm focus:outline-none focus:border-[#FF5C28]"
-                />
-              </div>
 
               <div>
                 <div className="flex items-center justify-between mb-1">
@@ -598,7 +568,9 @@ export const ProfileSetupModal: React.FC<ProfileSetupModalProps> = ({
 
             <label className="flex items-center justify-between gap-3 pt-1 cursor-pointer">
               <div>
-                <div className="text-sm font-semibold">Discoverable on Yesaya</div>
+                <div className="text-sm font-semibold">
+                  Discoverable on <YesayaWordmark />
+                </div>
                 <div className="text-xs text-[#6B625B] dark:text-[#A89F97]">
                   Allow nearby people with shared interests to find and send you Link requests
                 </div>
@@ -634,7 +606,15 @@ export const ProfileSetupModal: React.FC<ProfileSetupModalProps> = ({
               className="px-6 py-2.5 rounded-xl solar-gradient text-white text-sm font-semibold shadow-sm hover:opacity-95 transition-opacity disabled:opacity-60 flex items-center gap-2 cursor-pointer"
             >
               {saving && <Loader2 className="w-4 h-4 animate-spin" />}
-              <span>{isOnboarding ? 'Save & Enter Yesaya' : 'Save Changes'}</span>
+              <span>
+                {isOnboarding ? (
+                  <>
+                    Save &amp; Enter <YesayaWordmark />
+                  </>
+                ) : (
+                  'Save Changes'
+                )}
+              </span>
             </button>
           </div>
         </form>
