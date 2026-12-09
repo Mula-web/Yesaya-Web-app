@@ -1,0 +1,11 @@
+{
+  "name": "Yesaya",
+  "description": "Yesaya from Skumo — Link with people nearby who share your interests, chat in real time, share 24-hour statuses, and explore with Skumo AI.",
+  "requestFramePermissions": [
+    "geolocation",
+    "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

@@ -1,0 +1,77 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --bg-ivory: #FFF8F0;
+    --bg-card: #FFFFFF;
+    --solar-orange: #FF5C28;
+    --solar-amber: #FFB800;
+    --soft-peach: #FFD9C2;
+    --charcoal: #141414;
+  }
+
+  .dark {
+    --bg-ivory: #11100F;
+    --bg-card: #1B1917;
+    --solar-orange: #FF6B3D;
+    --solar-amber: #FFB800;
+    --soft-peach: #3B2318;
+    --charcoal: #F7F2EC;
+  }
+
+  html {
+    font-family: 'DM Sans', system-ui, -apple-system, sans-serif;
+    scroll-behavior: smooth;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  }
+
+  .font-mono {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  }
+}
+
+.solar-gradient {
+  background: linear-gradient(135deg, #FF5C28 0%, #FFB800 100%);
+}
+
+.solar-gradient-text {
+  background: linear-gradient(135deg, #FF5C28 0%, #FFB800 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Subtle custom scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(20, 20, 20, 0.14);
+  border-radius: 9999px;
+}
+
+.dark ::-webkit-scrollbar-thumb {
+  background: rgba(247, 242, 236, 0.18);
+}
