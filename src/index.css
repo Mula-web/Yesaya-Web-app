@@ -3,21 +3,27 @@
 
 @layer base {
   :root {
-    --bg-ivory: #FFF8F0;
+    --bg-canvas: #F7F6F2;
     --bg-card: #FFFFFF;
-    --solar-orange: #FF5C28;
-    --solar-amber: #FFB800;
-    --soft-peach: #FFD9C2;
-    --charcoal: #141414;
+    --bg-subtle: #EFECE5;
+    --border-soft: #E4DFD6;
+    --accent-primary: #E55828;
+    --accent-amber: #E59822;
+    --accent-tint: #FBE4DA;
+    --ink-primary: #182026;
+    --ink-muted: #5A6570;
   }
 
   .dark {
-    --bg-ivory: #11100F;
-    --bg-card: #1B1917;
-    --solar-orange: #FF6B3D;
-    --solar-amber: #FFB800;
-    --soft-peach: #3B2318;
-    --charcoal: #F7F2EC;
+    --bg-canvas: #101416;
+    --bg-card: #171D20;
+    --bg-subtle: #1E262A;
+    --border-soft: #263035;
+    --accent-primary: #EE6D40;
+    --accent-amber: #EEA83A;
+    --accent-tint: #2F211B;
+    --ink-primary: #EBF0F2;
+    --ink-muted: #9BA7AE;
   }
 
   html {
@@ -35,21 +41,18 @@
 }
 
 .solar-gradient {
-  background: linear-gradient(135deg, #FF5C28 0%, #FF8A1F 55%, #FFB800 100%);
+  background: linear-gradient(135deg, #E55828 0%, #EA7B26 58%, #ECA026 100%);
 }
 
 .solar-gradient-text {
-  background: linear-gradient(135deg, #FF5C28 0%, #FF8A1F 50%, #FFB800 100%);
+  background: linear-gradient(135deg, #E55828 0%, #EA7B26 55%, #ECA026 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
 }
 
-.yesaya-small-caps {
-  font-variant-caps: all-small-caps;
-  font-feature-settings: "smcp" 1, "c2sc" 1;
+.yesaya-wordmark {
   text-transform: lowercase;
-  letter-spacing: 0.04em;
 }
 
 .pb-safe {
@@ -74,10 +77,10 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(20, 20, 20, 0.16);
+  background: rgba(24, 32, 38, 0.16);
   border-radius: 9999px;
 }
 
 .dark ::-webkit-scrollbar-thumb {
-  background: rgba(247, 242, 236, 0.18);
+  background: rgba(235, 240, 242, 0.16);
 }

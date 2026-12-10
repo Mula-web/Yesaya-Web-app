@@ -6,7 +6,7 @@ interface YesayaLogoProps {
 }
 
 export const YesayaWordmark: React.FC<{ className?: string }> = ({ className = '' }) => (
-  <span className={`yesaya-small-caps ${className}`.trim()}>yesaya</span>
+  <span className={`yesaya-wordmark ${className}`.trim()}>yesaya</span>
 );
 
 export function renderWithYesayaSmallCaps(text: string): React.ReactNode {

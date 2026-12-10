@@ -5,6 +5,8 @@ import {
   getDocFromServer,
   getFirestore,
   initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
@@ -16,16 +18,29 @@ const app = initializeApp(firebaseConfig);
 
 function createFirestoreDb() {
   try {
-    // Force long-polling to avoid WebChannel streaming hangs in proxied/sandboxed iframe browsers
+    // Enable IndexedDB offline persistence + long-polling so chats & profiles remain readable offline
     return initializeFirestore(
       app,
       {
         experimentalForceLongPolling: true,
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager(),
+        }),
       },
       YESAYA_DATABASE_ID,
     );
   } catch {
-    return getFirestore(app, YESAYA_DATABASE_ID);
+    try {
+      return initializeFirestore(
+        app,
+        {
+          experimentalForceLongPolling: true,
+        },
+        YESAYA_DATABASE_ID,
+      );
+    } catch {
+      return getFirestore(app, YESAYA_DATABASE_ID);
+    }
   }
 }
 
@@ -96,7 +111,6 @@ export async function testConnection(): Promise<void> {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      // Retry once after a brief delay in case the browser transport was still waking up
       await new Promise((resolve) => setTimeout(resolve, 1500));
       try {
         await getDocFromServer(doc(db, 'test', 'connection'));

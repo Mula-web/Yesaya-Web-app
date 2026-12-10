@@ -4,9 +4,9 @@ import {
   MessageCircle,
   Moon,
   Radio,
-  Sparkles,
   Sun,
   User,
+  WifiOff,
 } from 'lucide-react';
 import { cleanUsernameValue, toUsernameLabel } from '../lib/identity';
 import type { MainTab, UserProfile } from '../types/yesaya';
@@ -19,6 +19,7 @@ interface AppShellProps {
   profile: UserProfile;
   darkMode: boolean;
   onToggleDarkMode: () => void;
+  isOnline?: boolean;
   pendingRequestsCount: number;
   unreadChatsCount: number;
   activeStatusesCount: number;
@@ -32,6 +33,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   profile,
   darkMode,
   onToggleDarkMode,
+  isOnline = true,
   pendingRequestsCount,
   unreadChatsCount,
   activeStatusesCount,
@@ -41,20 +43,43 @@ export const AppShell: React.FC<AppShellProps> = ({
   const navItems: Array<{
     id: MainTab;
     label: string;
+    mobileLabel: string;
     icon: React.ComponentType<{ className?: string }>;
     badge?: number;
   }> = [
-    { id: 'chats', label: 'Chats', icon: MessageCircle, badge: unreadChatsCount },
-    { id: 'discover', label: 'Discover', icon: Compass, badge: pendingRequestsCount },
-    { id: 'status', label: 'Status', icon: Radio, badge: activeStatusesCount },
-    { id: 'skumo', label: 'Skumo AI', icon: Sparkles },
-    { id: 'profile', label: 'Profile', icon: User },
+    {
+      id: 'chats',
+      label: 'Chats',
+      mobileLabel: 'Chats',
+      icon: MessageCircle,
+      badge: unreadChatsCount,
+    },
+    {
+      id: 'discover',
+      label: 'Discover',
+      mobileLabel: 'Discover',
+      icon: Compass,
+      badge: pendingRequestsCount,
+    },
+    {
+      id: 'status',
+      label: 'Status',
+      mobileLabel: 'Status',
+      icon: Radio,
+      badge: activeStatusesCount,
+    },
+    {
+      id: 'profile',
+      label: 'Profile',
+      mobileLabel: 'Profile',
+      icon: User,
+    },
   ];
 
   return (
-    <div className="min-h-screen h-screen flex flex-col md:flex-row bg-[#FFF8F0] dark:bg-[#11100F] text-[#141414] dark:text-[#F7F2EC] overflow-hidden">
+    <div className="min-h-screen h-screen flex flex-col md:flex-row bg-[#F7F6F2] dark:bg-[#101416] text-[#182026] dark:text-[#EBF0F2] overflow-hidden">
       {/* Desktop Sidebar */}
-      <aside className="hidden md:flex flex-col w-64 shrink-0 bg-white dark:bg-[#1B1917] border-r border-[#EFE1D1] dark:border-[#2C2724] p-4 justify-between">
+      <aside className="hidden md:flex flex-col w-64 shrink-0 bg-white dark:bg-[#171D20] border-r border-[#E4DFD6] dark:border-[#263035] p-4 justify-between">
         <div className="space-y-6">
           <div className="flex items-center gap-3 px-2 pt-1">
             <YesayaLogo size={38} className="shrink-0" />
@@ -62,13 +87,13 @@ export const AppShell: React.FC<AppShellProps> = ({
               <div className="font-display font-extrabold text-lg tracking-tight leading-none">
                 <YesayaWordmark />
               </div>
-              <div className="text-[11px] text-[#6B625B] dark:text-[#A89F97] mt-1">
-                From Skumo
+              <div className="text-[11px] text-[#5A6570] dark:text-[#9BA7AE] mt-1">
+                Let&apos;s Link. · From Skumo
               </div>
             </div>
           </div>
 
-          <nav className="space-y-1" aria-label="Primary navigation">
+          <nav className="space-y-1.5" aria-label="Primary navigation">
             {navItems.map((item) => {
               const Icon = item.icon;
               const isActive = activeTab === item.id;
@@ -80,7 +105,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                   className={`w-full min-h-[44px] px-3.5 py-2.5 rounded-2xl flex items-center justify-between text-sm transition-all cursor-pointer ${
                     isActive
                       ? 'solar-gradient text-white font-bold shadow-xs'
-                      : 'text-[#4B433D] dark:text-[#CFC7BF] font-semibold hover:bg-[#FFF8F0] dark:hover:bg-[#26221F]'
+                      : 'text-[#39454E] dark:text-[#CBD4D9] font-semibold hover:bg-[#F7F6F2] dark:hover:bg-[#1E262A]'
                   }`}
                 >
                   <span className="flex items-center gap-3">
@@ -92,7 +117,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                       className={`min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-mono tabular-nums font-bold flex items-center justify-center ${
                         isActive
                           ? 'bg-white/25 text-white'
-                          : 'bg-[#FFD9C2] text-[#9E2F0A] dark:bg-[#3B2318] dark:text-[#FFB394]'
+                          : 'bg-[#FBE4DA] text-[#A23613] dark:bg-[#2F211B] dark:text-[#F69F7D]'
                       }`}
                     >
                       {item.badge}
@@ -104,11 +129,11 @@ export const AppShell: React.FC<AppShellProps> = ({
           </nav>
         </div>
 
-        <div className="space-y-2 pt-4 border-t border-[#EFE1D1] dark:border-[#2C2724]">
+        <div className="space-y-2 pt-4 border-t border-[#E4DFD6] dark:border-[#263035]">
           <button
             type="button"
             onClick={() => onSelectTab('profile')}
-            className="w-full p-2.5 rounded-2xl hover:bg-[#FFF8F0] dark:hover:bg-[#26221F] flex items-center gap-3 text-left transition-colors cursor-pointer"
+            className="w-full p-2.5 rounded-2xl hover:bg-[#F7F6F2] dark:hover:bg-[#1E262A] flex items-center gap-3 text-left transition-colors cursor-pointer"
           >
             <Avatar
               photoData={profile.photoData}
@@ -119,7 +144,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               <div className="font-mono font-bold text-sm truncate">
                 {toUsernameLabel(profile.username)}
               </div>
-              <div className="text-[11px] text-[#6B625B] dark:text-[#A89F97] truncate">
+              <div className="text-[11px] text-[#5A6570] dark:text-[#9BA7AE] truncate">
                 {profile.locationName || 'From Skumo'}
               </div>
             </div>
@@ -128,13 +153,13 @@ export const AppShell: React.FC<AppShellProps> = ({
           <button
             type="button"
             onClick={onToggleDarkMode}
-            className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-[#FFF8F0] dark:bg-[#141210] border border-[#EBDCCB] dark:border-[#2C2724] text-xs font-semibold flex items-center justify-between cursor-pointer"
+            className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-[#F7F6F2] dark:bg-[#101416] border border-[#E4DFD6] dark:border-[#263035] text-xs font-semibold flex items-center justify-between cursor-pointer"
           >
             <span>{darkMode ? 'Dark Mode' : 'Light Mode'}</span>
             {darkMode ? (
-              <Sun className="w-4 h-4 text-[#FFB800]" />
+              <Sun className="w-4 h-4 text-[#EEA83A]" />
             ) : (
-              <Moon className="w-4 h-4 text-[#5C544E]" />
+              <Moon className="w-4 h-4 text-[#5A6570]" />
             )}
           </button>
         </div>
@@ -142,14 +167,14 @@ export const AppShell: React.FC<AppShellProps> = ({
 
       {/* Mobile Top Bar */}
       {!hideMobileBottomNav && (
-        <header className="md:hidden h-14 shrink-0 px-4 bg-white dark:bg-[#1B1917] border-b border-[#EFE1D1] dark:border-[#2C2724] flex items-center justify-between gap-3 z-30">
+        <header className="md:hidden h-14 shrink-0 px-4 bg-white dark:bg-[#171D20] border-b border-[#E4DFD6] dark:border-[#263035] flex items-center justify-between gap-2 z-30">
           <div className="flex items-center gap-2.5 min-w-0">
             <YesayaLogo size={30} className="shrink-0" />
-            <div className="min-w-0">
+            <div className="min-w-0 truncate">
               <span className="font-display font-extrabold text-base tracking-tight">
                 <YesayaWordmark />
               </span>
-              <span className="text-[11px] text-[#6B625B] dark:text-[#A89F97] ml-1.5">
+              <span className="text-[11px] text-[#5A6570] dark:text-[#9BA7AE] ml-1.5">
                 From Skumo
               </span>
             </div>
@@ -159,12 +184,12 @@ export const AppShell: React.FC<AppShellProps> = ({
             type="button"
             onClick={onToggleDarkMode}
             aria-label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
-            className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl bg-[#FFF8F0] dark:bg-[#141210] border border-[#EBDCCB] dark:border-[#2C2724] cursor-pointer"
+            className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl bg-[#F7F6F2] dark:bg-[#101416] border border-[#E4DFD6] dark:border-[#263035] cursor-pointer shrink-0"
           >
             {darkMode ? (
-              <Sun className="w-4 h-4 text-[#FFB800]" />
+              <Sun className="w-4 h-4 text-[#EEA83A]" />
             ) : (
-              <Moon className="w-4 h-4 text-[#5C544E]" />
+              <Moon className="w-4 h-4 text-[#5A6570]" />
             )}
           </button>
         </header>
@@ -172,14 +197,20 @@ export const AppShell: React.FC<AppShellProps> = ({
 
       {/* Main Content */}
       <main className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
+        {!isOnline && (
+          <div className="shrink-0 px-4 py-1.5 bg-[#263035] text-[#EBF0F2] text-xs font-medium flex items-center justify-center gap-2">
+            <WifiOff className="w-3.5 h-3.5 text-[#EEA83A]" />
+            <span>You&apos;re offline — viewing your cached chats &amp; links</span>
+          </div>
+        )}
         {children}
       </main>
 
-      {/* Mobile Bottom Navigation */}
+      {/* Mobile Bottom Navigation — 4 Panels: Chats -> Discover -> Status -> Profile */}
       {!hideMobileBottomNav && (
         <nav
           aria-label="Mobile navigation"
-          className="md:hidden shrink-0 bg-white dark:bg-[#1B1917] border-t border-[#EFE1D1] dark:border-[#2C2724] grid grid-cols-5 items-center h-[60px] pb-safe z-40"
+          className="md:hidden shrink-0 bg-white dark:bg-[#171D20] border-t border-[#E4DFD6] dark:border-[#263035] grid grid-cols-4 items-center h-[60px] pb-safe z-40"
         >
           {navItems.map((item) => {
             const Icon = item.icon;
@@ -191,8 +222,8 @@ export const AppShell: React.FC<AppShellProps> = ({
                 onClick={() => onSelectTab(item.id)}
                 className={`relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
                   isActive
-                    ? 'text-[#FF5C28]'
-                    : 'text-[#6B625B] dark:text-[#A89F97]'
+                    ? 'text-[#E55828]'
+                    : 'text-[#5A6570] dark:text-[#9BA7AE]'
                 }`}
               >
                 <div className="relative">
@@ -203,7 +234,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                     </span>
                   )}
                 </div>
-                <span className="text-[10px] font-semibold">{item.label}</span>
+                <span className="text-[10px] font-semibold">{item.mobileLabel}</span>
               </button>
             );
           })}

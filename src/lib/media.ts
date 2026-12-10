@@ -281,3 +281,21 @@ export async function getAudioDurationMs(file: Blob): Promise<number> {
     URL.revokeObjectURL(objectUrl);
   }
 }
+
+export function toDocumentSrc(rawOrDataUri?: string | null, mimeType?: string): string | undefined {
+  if (!rawOrDataUri || typeof rawOrDataUri !== 'string') return undefined;
+  const trimmed = rawOrDataUri.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.startsWith('data:') || trimmed.startsWith('http')) return trimmed;
+  const safeMime = mimeType && mimeType.includes('/') ? mimeType : 'application/octet-stream';
+  return `data:${safeMime};base64,${trimmed}`;
+}
+
+export function formatFileSize(bytes?: number): string {
+  if (!bytes || bytes <= 0) return 'Document';
+  if (bytes < 1024) return `${bytes} B`;
+  const kb = bytes / 1024;
+  if (kb < 1024) return `${Math.round(kb)} KB`;
+  return `${(kb / 1024).toFixed(1)} MB`;
+}
+

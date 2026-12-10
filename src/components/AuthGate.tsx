@@ -3,6 +3,7 @@ import { signInWithPopup } from 'firebase/auth';
 import {
   ArrowRight,
   Compass,
+  Lock,
   MessageCircle,
   Moon,
   Radio,
@@ -41,7 +42,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
   };
 
   return (
-    <div className="min-h-screen bg-[#FFF8F0] dark:bg-[#11100F] text-[#141414] dark:text-[#F7F2EC] flex flex-col">
+    <div className="min-h-screen bg-[#F7F6F2] dark:bg-[#101416] text-[#182026] dark:text-[#EBF0F2] flex flex-col">
       <header className="w-full max-w-5xl mx-auto px-5 sm:px-8 py-5 flex items-center justify-between">
         <div className="flex items-center gap-3">
           <YesayaLogo size={40} />
@@ -50,11 +51,10 @@ export const AuthGate: React.FC<AuthGateProps> = ({
               <span className="font-display text-xl font-extrabold tracking-tight">
                 <YesayaWordmark />
               </span>
-              <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#FFD9C2] text-[#B9380E] dark:bg-[#3B2318] dark:text-[#FF9D78]">
-                Link
-              </span>
             </div>
-            <p className="text-xs text-[#6B625B] dark:text-[#A89F97]">From Skumo</p>
+            <p className="text-xs text-[#5A6570] dark:text-[#9BA7AE]">
+              Let&apos;s Link. · From Skumo
+            </p>
           </div>
         </div>
 
@@ -62,36 +62,36 @@ export const AuthGate: React.FC<AuthGateProps> = ({
           type="button"
           onClick={onToggleDarkMode}
           aria-label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
-          className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-white dark:bg-[#1B1917] border border-[#EFE1D1] dark:border-[#2C2724] hover:border-[#FF5C28] transition-colors cursor-pointer"
+          className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-white dark:bg-[#171D20] border border-[#E4DFD6] dark:border-[#263035] hover:border-[#E55828] transition-colors cursor-pointer"
         >
           {darkMode ? (
-            <Sun className="w-4 h-4 text-[#FFB800]" />
+            <Sun className="w-4 h-4 text-[#EEA83A]" />
           ) : (
-            <Moon className="w-4 h-4 text-[#141414]" />
+            <Moon className="w-4 h-4 text-[#182026]" />
           )}
         </button>
       </header>
 
       <main className="flex-1 w-full max-w-5xl mx-auto px-5 sm:px-8 py-8 flex flex-col items-center justify-center">
-        <div className="w-full max-w-lg bg-white dark:bg-[#1B1917] border border-[#EFE1D1] dark:border-[#2C2724] rounded-[32px] p-7 sm:p-10 shadow-sm space-y-7 text-center">
+        <div className="w-full max-w-lg bg-white dark:bg-[#171D20] border border-[#E4DFD6] dark:border-[#263035] rounded-[32px] p-7 sm:p-10 shadow-sm space-y-7 text-center">
           <div className="space-y-4">
             <div className="flex justify-center">
               <YesayaLogo size={64} />
             </div>
 
             {invitedHandle && (
-              <div className="inline-block px-3.5 py-1.5 rounded-xl bg-[#FFF8F0] dark:bg-[#141210] border border-[#FFD9C2] dark:border-[#3B2318] text-xs font-semibold text-[#B9380E] dark:text-[#FF9D78]">
+              <div className="inline-block px-3.5 py-1.5 rounded-xl bg-[#F7F6F2] dark:bg-[#101416] border border-[#F3C8B8] dark:border-[#3E271E] text-xs font-semibold text-[#A23613] dark:text-[#F69F7D]">
                 You were invited to link with @{invitedHandle}
               </div>
             )}
 
             <h1 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight leading-tight">
-              Link with people{' '}
-              <span className="solar-gradient-text">nearby</span>
+              Where shared purpose becomes{' '}
+              <span className="solar-gradient-text">real connection</span>
             </h1>
 
-            <p className="text-sm sm:text-base text-[#5C544E] dark:text-[#B5ABA2] leading-relaxed">
-              Discover people around you who share your interests, send Link requests, chat in real time with voice notes & media, share 24-hour statuses, and brainstorm with Skumo AI.
+            <p className="text-sm sm:text-base text-[#5A6570] dark:text-[#9BA7AE] leading-relaxed">
+              Meet people with matching ambitions, join or host local activities and work opportunities with smart AI matching, share 24h status updates, and chat or call privately.
             </p>
           </div>
 
@@ -129,23 +129,30 @@ export const AuthGate: React.FC<AuthGateProps> = ({
             </div>
           )}
 
-          <div className="pt-4 border-t border-[#F4E9DC] dark:border-[#2C2724] grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
-            <div className="p-2.5 rounded-2xl bg-[#FFF8F0] dark:bg-[#141210]">
-              <Compass className="w-4 h-4 text-[#FF5C28] mx-auto mb-1" />
-              <div className="text-[11px] font-semibold">Discover</div>
+          <div className="pt-4 border-t border-[#E4DFD6] dark:border-[#263035] grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
+            <div className="p-2.5 rounded-2xl bg-[#F7F6F2] dark:bg-[#101416]">
+              <MessageCircle className="w-4 h-4 text-[#E55828] mx-auto mb-1" />
+              <div className="text-[11px] font-semibold">Chats &amp; Calls</div>
             </div>
-            <div className="p-2.5 rounded-2xl bg-[#FFF8F0] dark:bg-[#141210]">
-              <MessageCircle className="w-4 h-4 text-[#FF5C28] mx-auto mb-1" />
-              <div className="text-[11px] font-semibold">Live Chats</div>
+            <div className="p-2.5 rounded-2xl bg-[#F7F6F2] dark:bg-[#101416]">
+              <Compass className="w-4 h-4 text-[#E55828] mx-auto mb-1" />
+              <div className="text-[11px] font-semibold">AI Discovery</div>
             </div>
-            <div className="p-2.5 rounded-2xl bg-[#FFF8F0] dark:bg-[#141210]">
-              <Radio className="w-4 h-4 text-[#FF5C28] mx-auto mb-1" />
+            <div className="p-2.5 rounded-2xl bg-[#F7F6F2] dark:bg-[#101416]">
+              <Radio className="w-4 h-4 text-[#E55828] mx-auto mb-1" />
               <div className="text-[11px] font-semibold">24h Status</div>
             </div>
-            <div className="p-2.5 rounded-2xl bg-[#FFF8F0] dark:bg-[#141210]">
-              <Sparkles className="w-4 h-4 text-[#FF5C28] mx-auto mb-1" />
+            <div className="p-2.5 rounded-2xl bg-[#F7F6F2] dark:bg-[#101416]">
+              <Sparkles className="w-4 h-4 text-[#E55828] mx-auto mb-1" />
               <div className="text-[11px] font-semibold">Skumo AI</div>
             </div>
+          </div>
+
+          <div className="flex items-center justify-center gap-1.5 text-[11px] text-[#5A6570] dark:text-[#9BA7AE]">
+            <Lock className="w-3 h-3 text-[#E55828]" />
+            <span>
+              End-to-end encrypted — not even <YesayaWordmark className="font-semibold" /> can read your chats
+            </span>
           </div>
         </div>
       </main>

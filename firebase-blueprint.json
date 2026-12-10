@@ -2,7 +2,7 @@
   "entities": {
     "User": {
       "title": "User",
-      "description": "Public discoverable profile for a Yesaya user, synced with Android app.",
+      "description": "Public discoverable profile for a yesaya user, synced with Android app.",
       "type": "object",
       "properties": {
         "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
@@ -47,17 +47,17 @@
     },
     "LinkRequest": {
       "title": "LinkRequest",
-      "description": "Connection request between two Yesaya users.",
+      "description": "Connection request between two yesaya users.",
       "type": "object",
       "properties": {
-        "fromUserId": { "type": "string" },
-        "toUserId": { "type": "string" },
+        "fromUserId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "toUserId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "memberUids": { "type": "array" },
-        "fromUsername": { "type": "string" },
-        "fromDisplayName": { "type": "string" },
+        "fromUsername": { "type": "string", "maxLength": 50 },
+        "fromDisplayName": { "type": "string", "maxLength": 50 },
         "fromPhotoData": { "type": "string", "maxLength": 300000 },
-        "toUsername": { "type": "string" },
-        "toDisplayName": { "type": "string" },
+        "toUsername": { "type": "string", "maxLength": 50 },
+        "toDisplayName": { "type": "string", "maxLength": 50 },
         "toPhotoData": { "type": "string", "maxLength": 300000 },
         "sharedInterests": { "type": "array" },
         "introMessage": { "type": "string", "minLength": 1, "maxLength": 500 },
@@ -79,10 +79,14 @@
         "adminUids": { "type": "array" },
         "memberNames": { "type": "object" },
         "lastMessageText": { "type": "string", "maxLength": 500 },
-        "lastMessageType": { "type": "string", "enum": ["none", "text", "image", "video", "voice"] },
-        "lastMessageSenderId": { "type": "string" },
+        "lastMessageType": { "type": "string", "enum": ["none", "text", "image", "video", "voice", "document"] },
+        "lastMessageSenderId": { "type": "string", "maxLength": 128 },
         "lastMessageAt": { "type": "string", "format": "date-time" },
-        "createdBy": { "type": "string" },
+        "lastMessageDeliveredTo": { "type": "array", "description": "UIDs of recipients whose device received the latest message" },
+        "lastMessageSeenBy": { "type": "array", "description": "UIDs of recipients who have read the latest message" },
+        "readAtBy": { "type": "object", "description": "Map of userId to timestamp of last opened/read message" },
+        "unreadCountBy": { "type": "object", "description": "Map of userId to unread message count" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -90,17 +94,22 @@
     },
     "ChatMessage": {
       "title": "ChatMessage",
-      "description": "Individual message in a chat subcollection.",
+      "description": "Individual message in a chat subcollection supporting replies, documents, and delivery/read receipts.",
       "type": "object",
       "properties": {
-        "chatId": { "type": "string" },
-        "senderId": { "type": "string" },
-        "senderName": { "type": "string" },
+        "chatId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 60 },
         "memberUids": { "type": "array" },
-        "messageType": { "type": "string", "enum": ["text", "image", "video", "voice"] },
+        "messageType": { "type": "string", "enum": ["text", "image", "video", "voice", "document"] },
         "text": { "type": "string", "maxLength": 4000 },
         "mediaData": { "type": "string", "maxLength": 750000 },
         "mediaDurationMs": { "type": "integer" },
+        "fileName": { "type": "string", "maxLength": 180 },
+        "fileMimeType": { "type": "string", "maxLength": 120 },
+        "fileSizeBytes": { "type": "integer" },
+        "replyTo": { "type": "object" },
+        "deliveredTo": { "type": "array", "description": "UIDs of recipients whose device received this message while online" },
         "seenBy": { "type": "array", "description": "UIDs of recipients who have viewed this message" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
@@ -108,24 +117,103 @@
     },
     "Status": {
       "title": "Status",
-      "description": "24-hour text or photo status shared with linked contacts.",
+      "description": "24-hour text, photo, video, or voice status shared with linked contacts.",
       "type": "object",
       "properties": {
-        "userId": { "type": "string" },
-        "username": { "type": "string" },
-        "displayName": { "type": "string" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "username": { "type": "string", "maxLength": 50 },
+        "displayName": { "type": "string", "maxLength": 50 },
         "authorPhotoData": { "type": "string", "maxLength": 300000 },
         "viewerUids": { "type": "array" },
         "viewedBy": { "type": "array" },
-        "statusType": { "type": "string", "enum": ["text", "image"] },
+        "statusType": { "type": "string", "enum": ["text", "image", "video", "voice"] },
         "text": { "type": "string", "maxLength": 500 },
         "bgColorHex": { "type": "string", "maxLength": 16 },
-        "mediaData": { "type": "string", "maxLength": 450000 },
+        "mediaData": { "type": "string", "maxLength": 750000 },
+        "mediaDurationMs": { "type": "integer" },
         "expiresAtMs": { "type": "integer" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "username", "displayName", "viewerUids", "viewedBy", "statusType", "text", "bgColorHex", "expiresAtMs", "createdAt", "updatedAt"]
+    },
+    "UserPresence": {
+      "title": "UserPresence",
+      "description": "Real-time online status and last active timestamp.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "isOnline": { "type": "boolean" },
+        "showOnlineStatus": { "type": "boolean" },
+        "lastActiveAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "isOnline", "showOnlineStatus", "lastActiveAt", "updatedAt"]
+    },
+    "DiscoverListing": {
+      "title": "DiscoverListing",
+      "description": "Activity or opportunity posted in Discover with audience visibility, schedule/deadline, and AI matching tags.",
+      "type": "object",
+      "properties": {
+        "kind": { "type": "string", "enum": ["activity", "opportunity"] },
+        "listingSubtype": { "type": "string", "enum": ["activity", "seminar", "hiring", "seeking_work", "partner", "other"] },
+        "creatorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "creatorUsername": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "creatorPhotoData": { "type": "string", "maxLength": 300000 },
+        "title": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "lookingFor": { "type": "string", "maxLength": 180 },
+        "category": { "type": "string", "maxLength": 60 },
+        "tags": { "type": "array" },
+        "tagsLower": { "type": "array" },
+        "mode": { "type": "string", "enum": ["physical", "online"] },
+        "areaName": { "type": "string", "maxLength": 120 },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "visibility": { "type": "string", "enum": ["links", "nearby", "anywhere"] },
+        "radiusKm": { "type": "integer" },
+        "linkedUids": { "type": "array" },
+        "startDate": { "type": "string", "maxLength": 20 },
+        "startTime": { "type": "string", "maxLength": 20 },
+        "deadlineDate": { "type": "string", "maxLength": 20 },
+        "status": { "type": "string", "enum": ["open", "closed"] },
+        "joinRequestCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["kind", "listingSubtype", "creatorId", "creatorUsername", "title", "description", "lookingFor", "category", "tags", "tagsLower", "mode", "areaName", "visibility", "radiusKm", "linkedUids", "startDate", "startTime", "deadlineDate", "status", "joinRequestCount", "createdAt", "updatedAt"]
+    },
+    "CallSession": {
+      "title": "CallSession",
+      "description": "WebRTC audio or video call signaling session between linked contacts.",
+      "type": "object",
+      "properties": {
+        "callerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "calleeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "memberUids": { "type": "array" },
+        "callerUsername": { "type": "string", "maxLength": 50 },
+        "calleeUsername": { "type": "string", "maxLength": 50 },
+        "callType": { "type": "string", "enum": ["audio", "video"] },
+        "status": { "type": "string", "enum": ["ringing", "accepted", "declined", "ended", "missed"] },
+        "offer": { "type": "object" },
+        "answer": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["callerId", "calleeId", "memberUids", "callerUsername", "calleeUsername", "callType", "status", "createdAt", "updatedAt"]
+    },
+    "CallCandidate": {
+      "title": "CallCandidate",
+      "description": "WebRTC ICE candidate exchanged during call setup.",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "candidate": { "type": "string", "maxLength": 2000 },
+        "sdpMid": { "type": "string", "maxLength": 64 },
+        "sdpMLineIndex": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderId", "candidate", "createdAt"]
     }
   },
   "firestore": {
@@ -156,6 +244,26 @@
     "/statuses/{statusId}": {
       "schema": { "$ref": "#/entities/Status" },
       "description": "24-hour status updates visible to linked contacts."
+    },
+    "/presence/{userId}": {
+      "schema": { "$ref": "#/entities/UserPresence" },
+      "description": "Online and last-active presence status."
+    },
+    "/discoverListings/{listingId}": {
+      "schema": { "$ref": "#/entities/DiscoverListing" },
+      "description": "Activities and opportunities shared on yesaya Discover."
+    },
+    "/calls/{callId}": {
+      "schema": { "$ref": "#/entities/CallSession" },
+      "description": "WebRTC audio/video call signaling sessions."
+    },
+    "/calls/{callId}/offerCandidates/{candidateId}": {
+      "schema": { "$ref": "#/entities/CallCandidate" },
+      "description": "Caller ICE candidates for WebRTC call setup."
+    },
+    "/calls/{callId}/answerCandidates/{candidateId}": {
+      "schema": { "$ref": "#/entities/CallCandidate" },
+      "description": "Callee ICE candidates for WebRTC call setup."
     }
   }
 }

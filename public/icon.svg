@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="yesayaGrad" x1="32" y1="32" x2="480" y2="480" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E55828" />
+      <stop offset="55%" stop-color="#F07D22" />
+      <stop offset="100%" stop-color="#F5A623" />
+    </linearGradient>
+    <linearGradient id="yesayaSmile" x1="144" y1="288" x2="368" y2="368" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E55828" />
+      <stop offset="100%" stop-color="#F5A623" />
+    </linearGradient>
+  </defs>
+  <rect x="16" y="16" width="480" height="480" rx="136" fill="url(#yesayaGrad)" />
+  <rect x="52" y="52" width="408" height="408" rx="108" fill="#FBF8F3" />
+  <circle cx="188" cy="204" r="32" fill="#E55828" />
+  <circle cx="324" cy="204" r="32" fill="#182026" />
+  <path
+    d="M160 300C185.6 345.6 220.8 368 256 368C291.2 368 326.4 345.6 352 300"
+    stroke="url(#yesayaSmile)"
+    stroke-width="36"
+    stroke-linecap="round"
+  />
+</svg>

@@ -58,6 +58,36 @@ export function formatMessageTime(ts: FirestoreTimestampLike): string {
   });
 }
 
+export function getChatDayKey(ts: FirestoreTimestampLike): string {
+  const ms = timestampToMs(ts);
+  const d = ms ? new Date(ms) : new Date();
+  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+}
+
+export function formatChatDateDivider(ts: FirestoreTimestampLike): string {
+  const ms = timestampToMs(ts);
+  if (!ms) return 'Today';
+  const target = new Date(ms);
+  const now = new Date();
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const targetStart = new Date(
+    target.getFullYear(),
+    target.getMonth(),
+    target.getDate(),
+  ).getTime();
+  const diffDays = Math.round((todayStart - targetStart) / 86_400_000);
+  if (diffDays === 0) return 'Today';
+  if (diffDays === 1) return 'Yesterday';
+  if (diffDays > 1 && diffDays < 7) {
+    return target.toLocaleDateString(undefined, { weekday: 'long' });
+  }
+  return target.toLocaleDateString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    year: target.getFullYear() !== now.getFullYear() ? 'numeric' : undefined,
+  });
+}
+
 export function formatDurationMs(ms?: number): string {
   if (!ms || ms <= 0) return '0:00';
   const totalSec = Math.round(ms / 1000);

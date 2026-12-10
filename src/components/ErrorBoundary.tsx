@@ -29,21 +29,21 @@ export class ErrorBoundary extends React.Component<
   }
 
   componentDidCatch(error: Error, info: React.ErrorInfo): void {
-    console.error('Yesaya ErrorBoundary caught:', error, info);
+    console.error('yesaya ErrorBoundary caught:', error, info);
   }
 
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen flex items-center justify-center bg-[#FFF8F0] dark:bg-[#11100F] p-6">
-          <div className="max-w-md w-full bg-white dark:bg-[#1B1917] border border-[#EBDCCB] dark:border-[#2C2724] rounded-3xl p-8 text-center shadow-sm">
+        <div className="min-h-screen flex items-center justify-center bg-[#F7F6F2] dark:bg-[#101416] p-6">
+          <div className="max-w-md w-full bg-white dark:bg-[#171D20] border border-[#E4DFD6] dark:border-[#263035] rounded-3xl p-8 text-center shadow-sm">
             <div className="flex justify-center mb-5">
               <YesayaLogo size={56} />
             </div>
-            <h1 className="text-xl font-bold text-[#141414] dark:text-[#F7F2EC] mb-2">
+            <h1 className="text-xl font-bold text-[#182026] dark:text-[#EBF0F2] mb-2">
               Unable to complete request
             </h1>
-            <p className="text-sm text-[#5C544E] dark:text-[#A89F97] mb-6 leading-relaxed break-words">
+            <p className="text-sm text-[#5A6570] dark:text-[#9BA7AE] mb-6 leading-relaxed break-words">
               {this.state.message}
             </p>
             <button

@@ -58,7 +58,7 @@ export const ProfileSetupModal: React.FC<ProfileSetupModalProps> = ({
   const [latitude, setLatitude] = useState<number | undefined>(existingProfile?.latitude);
   const [longitude, setLongitude] = useState<number | undefined>(existingProfile?.longitude);
   const [searchRadiusKm, setSearchRadiusKm] = useState<number>(
-    existingProfile?.searchRadiusKm ?? 25,
+    existingProfile?.searchRadiusKm ?? 10,
   );
   const [discoverable, setDiscoverable] = useState<boolean>(
     existingProfile?.discoverable ?? true,
@@ -306,16 +306,16 @@ export const ProfileSetupModal: React.FC<ProfileSetupModalProps> = ({
     <div
       className={
         isOnboarding
-          ? 'min-h-screen bg-[#FFF8F0] dark:bg-[#11100F] py-8 px-4 sm:px-6 flex items-start justify-center'
+          ? 'min-h-screen bg-[#F7F6F2] dark:bg-[#101416] py-8 px-4 sm:px-6 flex items-start justify-center'
           : 'fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto'
       }
     >
-      <div className="w-full max-w-2xl bg-white dark:bg-[#1B1917] border border-[#EBDCCB] dark:border-[#2C2724] rounded-3xl shadow-xl overflow-hidden my-auto">
-        <div className="px-6 py-5 border-b border-[#F2E6D8] dark:border-[#2C2724] flex items-center justify-between gap-4">
+      <div className="w-full max-w-2xl bg-white dark:bg-[#171D20] border border-[#E4DFD6] dark:border-[#263035] rounded-3xl shadow-xl overflow-hidden my-auto">
+        <div className="px-6 py-5 border-b border-[#ECE7DF] dark:border-[#263035] flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <YesayaLogo size={36} />
             <div>
-              <h2 className="font-display text-lg font-bold text-[#141414] dark:text-[#F7F2EC]">
+              <h2 className="font-display text-lg font-bold text-[#182026] dark:text-[#EBF0F2]">
                 {isOnboarding ? (
                   <>
                     Complete your <YesayaWordmark /> profile
@@ -324,10 +324,10 @@ export const ProfileSetupModal: React.FC<ProfileSetupModalProps> = ({
                   'Edit Profile'
                 )}
               </h2>
-              <p className="text-xs text-[#6B625B] dark:text-[#A89F97]">
+              <p className="text-xs text-[#5A6570] dark:text-[#9BA7AE]">
                 {isOnboarding
                   ? 'Set your @handle, interests, and discovery radius'
-                  : 'Changes sync instantly with your Android app'}
+                  : 'Changes sync instantly across your devices'}
               </p>
             </div>
           </div>
@@ -336,7 +336,7 @@ export const ProfileSetupModal: React.FC<ProfileSetupModalProps> = ({
               type="button"
               onClick={onClose}
               aria-label="Close"
-              className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl hover:bg-[#FFF8F0] dark:hover:bg-[#26221F] transition-colors cursor-pointer"
+              className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl hover:bg-[#EFECE5] dark:hover:bg-[#1E262A] transition-colors cursor-pointer"
             >
               <X className="w-5 h-5" />
             </button>
@@ -347,7 +347,7 @@ export const ProfileSetupModal: React.FC<ProfileSetupModalProps> = ({
           {/* Avatar + Name + Username */}
           <div className="flex flex-col sm:flex-row gap-5 items-start sm:items-center">
             <div className="relative shrink-0">
-              <Avatar photoData={photoData} name={username || 'Y'} size="xl" />
+              <Avatar photoData={photoData} name={username || 'y'} size="xl" />
               <label className="absolute -bottom-1 -right-1 w-8 h-8 rounded-full solar-gradient text-white flex items-center justify-center shadow-md cursor-pointer hover:opacity-95 transition-opacity">
                 {photoLoading ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
@@ -367,12 +367,12 @@ export const ProfileSetupModal: React.FC<ProfileSetupModalProps> = ({
 
               <div>
                 <div className="flex items-center justify-between mb-1">
-                  <label className="text-xs font-semibold text-[#5C544E] dark:text-[#A89F97]">
+                  <label className="text-xs font-semibold text-[#5A6570] dark:text-[#9BA7AE]">
                     Handle (@username)
                   </label>
                   <span className="text-xs font-medium">
                     {usernameStatus === 'checking' && (
-                      <span className="text-[#6B625B] flex items-center gap-1">
+                      <span className="text-[#5A6570] flex items-center gap-1">
                         <Loader2 className="w-3 h-3 animate-spin" /> Checking...
                       </span>
                     )}
@@ -382,7 +382,7 @@ export const ProfileSetupModal: React.FC<ProfileSetupModalProps> = ({
                       </span>
                     )}
                     {usernameStatus === 'current' && (
-                      <span className="text-[#6B625B] dark:text-[#A89F97]">Current handle</span>
+                      <span className="text-[#5A6570] dark:text-[#9BA7AE]">Current handle</span>
                     )}
                     {usernameStatus === 'taken' && (
                       <span className="text-red-600 dark:text-red-400 flex items-center gap-1">
@@ -397,7 +397,7 @@ export const ProfileSetupModal: React.FC<ProfileSetupModalProps> = ({
                   </span>
                 </div>
                 <div className="relative">
-                  <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-mono text-[#6B625B]">
+                  <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-mono text-[#5A6570]">
                     @
                   </span>
                   <input
@@ -409,7 +409,7 @@ export const ProfileSetupModal: React.FC<ProfileSetupModalProps> = ({
                       setUsername(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ''))
                     }
                     placeholder="your_handle"
-                    className="w-full pl-8 pr-3.5 py-2.5 rounded-xl bg-[#FFF8F0] dark:bg-[#141210] border border-[#EBDCCB] dark:border-[#2C2724] text-sm font-mono focus:outline-none focus:border-[#FF5C28]"
+                    className="w-full pl-8 pr-3.5 py-2.5 rounded-xl bg-[#F7F6F2] dark:bg-[#101416] border border-[#E4DFD6] dark:border-[#263035] text-sm font-mono focus:outline-none focus:border-[#E55828]"
                   />
                 </div>
               </div>
@@ -419,7 +419,7 @@ export const ProfileSetupModal: React.FC<ProfileSetupModalProps> = ({
               <button
                 type="button"
                 onClick={() => setPhotoData(undefined)}
-                className="text-xs font-medium text-[#6B625B] hover:text-red-600 flex items-center gap-1 cursor-pointer self-start sm:self-center"
+                className="text-xs font-medium text-[#5A6570] hover:text-red-600 flex items-center gap-1 cursor-pointer self-start sm:self-center"
               >
                 <Trash2 className="w-3.5 h-3.5" /> Remove photo
               </button>
@@ -429,10 +429,10 @@ export const ProfileSetupModal: React.FC<ProfileSetupModalProps> = ({
           {/* Bio */}
           <div>
             <div className="flex items-center justify-between mb-1">
-              <label className="text-xs font-semibold text-[#5C544E] dark:text-[#A89F97]">
+              <label className="text-xs font-semibold text-[#5A6570] dark:text-[#9BA7AE]">
                 Bio
               </label>
-              <span className="text-xs font-mono tabular-nums text-[#6B625B]">
+              <span className="text-xs font-mono tabular-nums text-[#5A6570]">
                 {bio.length}/{MAX_BIO_LENGTH}
               </span>
             </div>
@@ -441,15 +441,15 @@ export const ProfileSetupModal: React.FC<ProfileSetupModalProps> = ({
               maxLength={MAX_BIO_LENGTH}
               value={bio}
               onChange={(e) => setBio(e.target.value)}
-              placeholder="Share what you're into, building, or exploring..."
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[#FFF8F0] dark:bg-[#141210] border border-[#EBDCCB] dark:border-[#2C2724] text-sm focus:outline-none focus:border-[#FF5C28] resize-none"
+              placeholder="Share what you're into, building, or looking for..."
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7F6F2] dark:bg-[#101416] border border-[#E4DFD6] dark:border-[#263035] text-sm focus:outline-none focus:border-[#E55828] resize-none"
             />
           </div>
 
           {/* Interests */}
           <div className="space-y-3">
             <div className="flex items-center justify-between">
-              <label className="text-xs font-semibold text-[#5C544E] dark:text-[#A89F97]">
+              <label className="text-xs font-semibold text-[#5A6570] dark:text-[#9BA7AE]">
                 Interests ({interests.length}/{MAX_INTERESTS})
               </label>
             </div>
@@ -466,13 +466,13 @@ export const ProfileSetupModal: React.FC<ProfileSetupModalProps> = ({
                     handleAddCustomInterest();
                   }
                 }}
-                placeholder="Add custom interest (e.g. Pottery, Indie Games)"
-                className="flex-1 px-3.5 py-2 rounded-xl bg-[#FFF8F0] dark:bg-[#141210] border border-[#EBDCCB] dark:border-[#2C2724] text-sm focus:outline-none focus:border-[#FF5C28]"
+                placeholder="Add custom interest (e.g. Auditing, Pottery, Soccer)"
+                className="flex-1 px-3.5 py-2 rounded-xl bg-[#F7F6F2] dark:bg-[#101416] border border-[#E4DFD6] dark:border-[#263035] text-sm focus:outline-none focus:border-[#E55828]"
               />
               <button
                 type="button"
                 onClick={handleAddCustomInterest}
-                className="px-4 py-2 rounded-xl bg-[#FFD9C2] dark:bg-[#3B2318] text-[#B9380E] dark:text-[#FF9D78] text-xs font-semibold flex items-center gap-1 hover:opacity-90 cursor-pointer shrink-0"
+                className="px-4 py-2 rounded-xl bg-[#FCE3D7] dark:bg-[#3A2117] text-[#A83814] dark:text-[#F4A184] text-xs font-semibold flex items-center gap-1 hover:opacity-90 cursor-pointer shrink-0"
               >
                 <Plus className="w-4 h-4" /> Add
               </button>
@@ -491,7 +491,7 @@ export const ProfileSetupModal: React.FC<ProfileSetupModalProps> = ({
                     className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
                       selected
                         ? 'solar-gradient text-white shadow-xs'
-                        : 'bg-[#FFF8F0] dark:bg-[#141210] border border-[#EBDCCB] dark:border-[#2C2724] text-[#5C544E] dark:text-[#B5ABA2] hover:border-[#FF5C28]'
+                        : 'bg-[#F7F6F2] dark:bg-[#101416] border border-[#E4DFD6] dark:border-[#263035] text-[#5A6570] dark:text-[#9BA7AE] hover:border-[#E55828]'
                     }`}
                   >
                     {item}
@@ -502,11 +502,11 @@ export const ProfileSetupModal: React.FC<ProfileSetupModalProps> = ({
           </div>
 
           {/* Location & Discovery */}
-          <div className="p-4 rounded-2xl bg-[#FFF8F0] dark:bg-[#141210] border border-[#F2E6D8] dark:border-[#2C2724] space-y-4">
+          <div className="p-4 rounded-2xl bg-[#F7F6F2] dark:bg-[#101416] border border-[#E4DFD6] dark:border-[#263035] space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <div className="text-sm font-bold">Location & Discovery</div>
-                <div className="text-xs text-[#6B625B] dark:text-[#A89F97]">
+                <div className="text-xs text-[#5A6570] dark:text-[#9BA7AE]">
                   Coordinates are rounded (~1 km) for privacy
                 </div>
               </div>
@@ -514,12 +514,12 @@ export const ProfileSetupModal: React.FC<ProfileSetupModalProps> = ({
                 type="button"
                 onClick={handleUseBrowserLocation}
                 disabled={locLoading}
-                className="px-3.5 py-2 rounded-xl bg-white dark:bg-[#1B1917] border border-[#EBDCCB] dark:border-[#2C2724] hover:border-[#FF5C28] text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                className="px-3.5 py-2 rounded-xl bg-white dark:bg-[#171D20] border border-[#E4DFD6] dark:border-[#263035] hover:border-[#E55828] text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
               >
                 {locLoading ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#FF5C28]" />
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#E55828]" />
                 ) : (
-                  <MapPin className="w-3.5 h-3.5 text-[#FF5C28]" />
+                  <MapPin className="w-3.5 h-3.5 text-[#E55828]" />
                 )}
                 <span>{latitude !== undefined ? 'Refresh GPS (~1km)' : 'Use Current Location'}</span>
               </button>
@@ -527,7 +527,7 @@ export const ProfileSetupModal: React.FC<ProfileSetupModalProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-[#5C544E] dark:text-[#A89F97] mb-1">
+                <label className="block text-xs font-semibold text-[#5A6570] dark:text-[#9BA7AE] mb-1">
                   City / Area Name
                 </label>
                 <input
@@ -536,16 +536,16 @@ export const ProfileSetupModal: React.FC<ProfileSetupModalProps> = ({
                   value={locationName}
                   onChange={(e) => setLocationName(e.target.value)}
                   placeholder="e.g. Harare, Cape Town, Austin"
-                  className="w-full px-3.5 py-2 rounded-xl bg-white dark:bg-[#1B1917] border border-[#EBDCCB] dark:border-[#2C2724] text-sm focus:outline-none focus:border-[#FF5C28]"
+                  className="w-full px-3.5 py-2 rounded-xl bg-white dark:bg-[#171D20] border border-[#E4DFD6] dark:border-[#263035] text-sm focus:outline-none focus:border-[#E55828]"
                 />
               </div>
 
               <div>
                 <div className="flex items-center justify-between mb-1">
-                  <label className="text-xs font-semibold text-[#5C544E] dark:text-[#A89F97]">
+                  <label className="text-xs font-semibold text-[#5A6570] dark:text-[#9BA7AE]">
                     Default Search Radius
                   </label>
-                  <span className="text-xs font-mono tabular-nums font-semibold text-[#FF5C28]">
+                  <span className="text-xs font-mono tabular-nums font-semibold text-[#E55828]">
                     {searchRadiusKm} km
                   </span>
                 </div>
@@ -555,13 +555,13 @@ export const ProfileSetupModal: React.FC<ProfileSetupModalProps> = ({
                   max={100}
                   value={searchRadiusKm}
                   onChange={(e) => setSearchRadiusKm(Number(e.target.value))}
-                  className="w-full accent-[#FF5C28] cursor-pointer mt-2"
+                  className="w-full accent-[#E55828] cursor-pointer mt-2"
                 />
               </div>
             </div>
 
             {typeof latitude === 'number' && typeof longitude === 'number' && (
-              <div className="text-xs font-mono text-[#6B625B] dark:text-[#A89F97]">
+              <div className="text-xs font-mono text-[#5A6570] dark:text-[#9BA7AE]">
                 Approx. coordinates saved: {latitude.toFixed(2)}, {longitude.toFixed(2)}
               </div>
             )}
@@ -571,15 +571,15 @@ export const ProfileSetupModal: React.FC<ProfileSetupModalProps> = ({
                 <div className="text-sm font-semibold">
                   Discoverable on <YesayaWordmark />
                 </div>
-                <div className="text-xs text-[#6B625B] dark:text-[#A89F97]">
-                  Allow nearby people with shared interests to find and send you Link requests
+                <div className="text-xs text-[#5A6570] dark:text-[#9BA7AE]">
+                  Allow people with shared or AI-matched interests to find and link with you
                 </div>
               </div>
               <input
                 type="checkbox"
                 checked={discoverable}
                 onChange={(e) => setDiscoverable(e.target.checked)}
-                className="w-5 h-5 accent-[#FF5C28] rounded cursor-pointer"
+                className="w-5 h-5 accent-[#E55828] rounded cursor-pointer"
               />
             </label>
           </div>
@@ -595,7 +595,7 @@ export const ProfileSetupModal: React.FC<ProfileSetupModalProps> = ({
               <button
                 type="button"
                 onClick={onClose}
-                className="px-5 py-2.5 rounded-xl border border-[#EBDCCB] dark:border-[#2C2724] text-sm font-semibold hover:bg-[#FFF8F0] dark:hover:bg-[#26221F] cursor-pointer"
+                className="px-5 py-2.5 rounded-xl border border-[#E4DFD6] dark:border-[#263035] text-sm font-semibold hover:bg-[#EFECE5] dark:hover:bg-[#1E262A] cursor-pointer"
               >
                 Cancel
               </button>

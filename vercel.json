@@ -12,6 +12,9 @@
   "functions": {
     "api/skumo-ai.ts": {
       "maxDuration": 30
+    },
+    "api/match-interests.ts": {
+      "maxDuration": 30
     }
   }
 }
