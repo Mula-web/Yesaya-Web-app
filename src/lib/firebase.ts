@@ -2,11 +2,11 @@ import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import {
   doc,
+  enableNetwork,
   getDocFromServer,
   getFirestore,
   initializeFirestore,
-  persistentLocalCache,
-  persistentMultipleTabManager,
+  memoryLocalCache,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
@@ -16,31 +16,48 @@ export const YESAYA_DATABASE_ID =
 
 const app = initializeApp(firebaseConfig);
 
-function createFirestoreDb() {
+function purgeLegacyFirestoreIndexedDb(): void {
+  if (typeof window === 'undefined' || !('indexedDB' in window)) return;
   try {
-    // Enable IndexedDB offline persistence + long-polling so chats & profiles remain readable offline
+    const idb = window.indexedDB as IDBFactory & {
+      databases?: () => Promise<Array<{ name?: string }>>;
+    };
+    if (typeof idb.databases === 'function') {
+      void idb
+        .databases()
+        .then((dbs) => {
+          dbs.forEach((entry) => {
+            if (entry.name && entry.name.startsWith('firestore/')) {
+              try {
+                idb.deleteDatabase(entry.name);
+              } catch {
+                // Ignore deletion lock errors
+              }
+            }
+          });
+        })
+        .catch(() => {});
+    }
+  } catch {
+    // Ignore unsupported indexedDB APIs
+  }
+}
+
+function createFirestoreDb() {
+  purgeLegacyFirestoreIndexedDb();
+  try {
+    // Use memoryLocalCache to prevent IndexedDB multi-tab TargetState (ca9/b815) assertion crashes;
+    // offline persistence is handled cleanly via src/lib/offlineCache.ts + service worker cache.
     return initializeFirestore(
       app,
       {
-        experimentalForceLongPolling: true,
-        localCache: persistentLocalCache({
-          tabManager: persistentMultipleTabManager(),
-        }),
+        experimentalAutoDetectLongPolling: true,
+        localCache: memoryLocalCache(),
       },
       YESAYA_DATABASE_ID,
     );
   } catch {
-    try {
-      return initializeFirestore(
-        app,
-        {
-          experimentalForceLongPolling: true,
-        },
-        YESAYA_DATABASE_ID,
-      );
-    } catch {
-      return getFirestore(app, YESAYA_DATABASE_ID);
-    }
+    return getFirestore(app, YESAYA_DATABASE_ID);
   }
 }
 
@@ -49,6 +66,14 @@ export const db = createFirestoreDb();
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+export async function reconnectFirestoreNetwork(): Promise<void> {
+  try {
+    await enableNetwork(db);
+  } catch {
+    // Ignore transient network errors when offline
+  }
+}
 
 export enum OperationType {
   CREATE = 'create',

@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   Compass,
+  Download,
   MessageCircle,
   Moon,
   Radio,
@@ -24,6 +25,8 @@ interface AppShellProps {
   unreadChatsCount: number;
   activeStatusesCount: number;
   hideMobileBottomNav?: boolean;
+  isAppInstalled?: boolean;
+  onInstallAppClick?: () => void;
   children: React.ReactNode;
 }
 
@@ -38,6 +41,8 @@ export const AppShell: React.FC<AppShellProps> = ({
   unreadChatsCount,
   activeStatusesCount,
   hideMobileBottomNav = false,
+  isAppInstalled = false,
+  onInstallAppClick,
   children,
 }) => {
   const navItems: Array<{
@@ -150,6 +155,17 @@ export const AppShell: React.FC<AppShellProps> = ({
             </div>
           </button>
 
+          {!isAppInstalled && onInstallAppClick && (
+            <button
+              type="button"
+              onClick={onInstallAppClick}
+              className="w-full min-h-[40px] px-3 py-2 rounded-xl solar-gradient text-white text-xs font-bold flex items-center justify-between cursor-pointer shadow-2xs"
+            >
+              <span>Add App Icon</span>
+              <Download className="w-4 h-4" />
+            </button>
+          )}
+
           <button
             type="button"
             onClick={onToggleDarkMode}
@@ -180,18 +196,31 @@ export const AppShell: React.FC<AppShellProps> = ({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onToggleDarkMode}
-            aria-label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
-            className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl bg-[#F7F6F2] dark:bg-[#101416] border border-[#E4DFD6] dark:border-[#263035] cursor-pointer shrink-0"
-          >
-            {darkMode ? (
-              <Sun className="w-4 h-4 text-[#EEA83A]" />
-            ) : (
-              <Moon className="w-4 h-4 text-[#5A6570]" />
+          <div className="flex items-center gap-1.5 shrink-0">
+            {!isAppInstalled && onInstallAppClick && (
+              <button
+                type="button"
+                onClick={onInstallAppClick}
+                aria-label="Add app icon"
+                className="min-h-[34px] px-2.5 py-1.5 rounded-xl solar-gradient text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer shrink-0"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Add App</span>
+              </button>
             )}
-          </button>
+            <button
+              type="button"
+              onClick={onToggleDarkMode}
+              aria-label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
+              className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl bg-[#F7F6F2] dark:bg-[#101416] border border-[#E4DFD6] dark:border-[#263035] cursor-pointer shrink-0"
+            >
+              {darkMode ? (
+                <Sun className="w-4 h-4 text-[#EEA83A]" />
+              ) : (
+                <Moon className="w-4 h-4 text-[#5A6570]" />
+              )}
+            </button>
+          </div>
         </header>
       )}
 

@@ -43,7 +43,7 @@ service cloud.firestore {
       allow get: if request.auth != null && (resource == null || resource.data.userId == request.auth.uid || request.auth.uid in resource.data.viewerUids);
       allow list: if request.auth != null && (resource.data.userId == request.auth.uid || request.auth.uid in resource.data.viewerUids);
       allow create: if request.auth != null && request.resource.data.userId == request.auth.uid;
-      allow update: if request.auth != null && request.auth.uid in resource.data.viewerUids && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['viewedBy', 'updatedAt']);
+      allow update: if request.auth != null && request.auth.uid in resource.data.viewerUids && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['viewedBy', 'viewedAtBy', 'updatedAt']);
       allow delete: if request.auth != null && resource.data.userId == request.auth.uid;
     }
 

@@ -7,6 +7,7 @@ import {
   increment,
   limit,
   onSnapshot,
+  orderBy,
   query,
   serverTimestamp,
   setDoc,
@@ -71,6 +72,7 @@ import {
   toVideoSrc,
 } from '../lib/media';
 import { formatPresenceStatus } from '../lib/presence';
+import { loadOfflineMessages, saveOfflineMessages } from '../lib/offlineCache';
 import {
   MAX_CHAT_MEDIA_B64_CHARS,
   MAX_DOCUMENT_B64_CHARS,
@@ -208,8 +210,13 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
   const markedDeliveredKeysRef = useRef<Set<string>>(new Set());
   const failedMsgReceiptIdsRef = useRef<Set<string>>(new Set());
   const lastChatReadSyncKeyRef = useRef<string>('');
+  const pendingMsgTimesRef = useRef<Record<string, number>>({});
   const fetchedUsernameUidsRef = useRef<Set<string>>(new Set());
   const [resolvedUsernames, setResolvedUsernames] = useState<Record<string, string>>({});
+  const [resolvedProfileMeta, setResolvedProfileMeta] = useState<
+    Record<string, { showOnlineStatus?: boolean; updatedAt?: unknown }>
+  >({});
+  const [directPresence, setDirectPresence] = useState<Record<string, UserPresence>>({});
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [isTabVisible, setIsTabVisible] = useState<boolean>(() =>
     typeof document === 'undefined' ? true : document.visibilityState === 'visible',
@@ -220,6 +227,31 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
     () => (isSkumoSelected ? null : chats.find((c) => c.id === selectedChatId) || null),
     [chats, selectedChatId, isSkumoSelected],
   );
+
+  // Merge top-level presenceMap with live direct-chat presence snapshot
+  const effectivePresenceMap = useMemo(
+    () => ({ ...presenceMap, ...directPresence }),
+    [presenceMap, directPresence],
+  );
+
+  // Live direct subscription for the currently opened direct chat partner's presence
+  useEffect(() => {
+    if (!activeChat || activeChat.type !== 'direct') return;
+    const otherUid = activeChat.memberUids.find((uid) => uid && uid !== currentUser.userId);
+    if (!otherUid) return;
+
+    const unsub = onSnapshot(
+      doc(db, 'presence', otherUid),
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data() as UserPresence;
+          setDirectPresence((prev) => ({ ...prev, [otherUid]: data }));
+        }
+      },
+      () => {},
+    );
+    return unsub;
+  }, [activeChat?.id, activeChat?.type, currentUser.userId]);
 
   // Linked contacts map for quick-start, avatars & Linked Group creation
   const linkedContacts = useMemo(() => {
@@ -248,17 +280,12 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
     [linkedContacts],
   );
 
-  // Resolve usernames for any chat participants not already in linkedContacts
+  // Resolve usernames & online visibility metadata for chat participants
   useEffect(() => {
     const missingUids = new Set<string>();
     for (const chat of chats) {
       for (const uid of chat.memberUids) {
-        if (
-          uid &&
-          uid !== currentUser.userId &&
-          !linkedContacts.has(uid) &&
-          !fetchedUsernameUidsRef.current.has(uid)
-        ) {
+        if (uid && uid !== currentUser.userId && !fetchedUsernameUidsRef.current.has(uid)) {
           missingUids.add(uid);
         }
       }
@@ -266,31 +293,45 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
     if (missingUids.size === 0) return;
 
     let cancelled = false;
-    const targets = Array.from(missingUids).slice(0, 25);
+    const targets = Array.from(missingUids).slice(0, 30);
     for (const uid of targets) {
       fetchedUsernameUidsRef.current.add(uid);
     }
 
     const loadUsernames = async () => {
       const updates: Record<string, string> = {};
+      const metaUpdates: Record<string, { showOnlineStatus?: boolean; updatedAt?: unknown }> = {};
       await Promise.all(
         targets.map(async (uid) => {
           try {
             const snap = await getDoc(doc(db, 'users', uid));
             if (snap.exists()) {
-              const data = snap.data() as { username?: string };
+              const data = snap.data() as {
+                username?: string;
+                showOnlineStatus?: boolean;
+                updatedAt?: unknown;
+              };
               const clean = cleanUsernameValue(data?.username);
               if (clean) {
                 updates[uid] = clean;
               }
+              metaUpdates[uid] = {
+                showOnlineStatus: data?.showOnlineStatus,
+                updatedAt: data?.updatedAt,
+              };
             }
           } catch {
             // Ignore lookup failures
           }
         }),
       );
-      if (!cancelled && Object.keys(updates).length > 0) {
-        setResolvedUsernames((prev) => ({ ...prev, ...updates }));
+      if (!cancelled) {
+        if (Object.keys(updates).length > 0) {
+          setResolvedUsernames((prev) => ({ ...prev, ...updates }));
+        }
+        if (Object.keys(metaUpdates).length > 0) {
+          setResolvedProfileMeta((prev) => ({ ...prev, ...metaUpdates }));
+        }
       }
     };
 
@@ -298,7 +339,7 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [chats, currentUser.userId, linkedContacts]);
+  }, [chats, currentUser.userId]);
 
   const getParticipantHandle = (uid: string, fallbackName?: string | null) => {
     if (uid === currentUser.userId) {
@@ -377,9 +418,19 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
       chat.memberUids.find((uid) => uid !== currentUser.userId) || currentUser.userId;
     const contact = linkedContacts.get(otherUid);
     const display = getParticipantDisplay(otherUid, chat.memberNames?.[otherUid]);
+    const otherMeta = resolvedProfileMeta[otherUid];
+    const fallbackLastSeen =
+      (chat.lastMessageSenderId === otherUid ? chat.lastMessageAt : undefined) ||
+      (otherMeta?.updatedAt as ChatThread['updatedAt']) ||
+      undefined;
     const presence =
       otherUid !== currentUser.userId
-        ? formatPresenceStatus(presenceMap[otherUid], undefined, viewerShowOnlineStatus)
+        ? formatPresenceStatus(
+            effectivePresenceMap[otherUid],
+            fallbackLastSeen,
+            viewerShowOnlineStatus,
+            otherMeta ? otherMeta.showOnlineStatus !== false : true,
+          )
         : null;
     return {
       title: display.label,
@@ -417,10 +468,11 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
     threadFilter,
     linkedContacts,
     resolvedUsernames,
+    resolvedProfileMeta,
     savedLinkNames,
     currentUser.userId,
     viewerShowOnlineStatus,
-    presenceMap,
+    effectivePresenceMap,
   ]);
 
   const filteredPickerContacts = useMemo(() => {
@@ -452,37 +504,94 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
     }
   };
 
-  // Subscribe to messages for active chat
+  // Subscribe to messages for active chat with instant local+server emission, offline cache, & index fallback
   useEffect(() => {
     setReplyingTo(null);
     if (!activeChat) {
       setMessages([]);
       return;
     }
-    setLoadingMessages(true);
+
+    const cached = loadOfflineMessages(activeChat.id);
+    if (cached.length > 0) {
+      setMessages(cached);
+      setLoadingMessages(false);
+    } else {
+      setMessages([]);
+      setLoadingMessages(true);
+    }
     setChatError(null);
 
-    const q = query(
+    let activeUnsub: (() => void) | null = null;
+    let cancelled = false;
+
+    const getSortMs = (msg: ChatMessage): number => {
+      const ts = timestampToMs(msg.createdAt);
+      if (ts > 0) return ts;
+      if (!pendingMsgTimesRef.current[msg.id]) {
+        pendingMsgTimesRef.current[msg.id] = Date.now();
+      }
+      return pendingMsgTimesRef.current[msg.id];
+    };
+
+    const handleSnapshot = (snapshot: {
+      forEach: (cb: (d: { id: string; data: () => unknown }) => void) => void;
+    }) => {
+      if (cancelled) return;
+      const rows: ChatMessage[] = [];
+      snapshot.forEach((docSnap) => {
+        rows.push({
+          id: docSnap.id,
+          ...(docSnap.data() as Omit<ChatMessage, 'id'>),
+        });
+      });
+      rows.sort((a, b) => getSortMs(a) - getSortMs(b));
+      setMessages(rows);
+      setLoadingMessages(false);
+      saveOfflineMessages(activeChat.id, rows);
+    };
+
+    const orderedQuery = query(
       collection(db, 'chats', activeChat.id, 'messages'),
       where('memberUids', 'array-contains', currentUser.userId),
-      limit(150),
+      orderBy('createdAt', 'desc'),
+      limit(200),
     );
 
-    const unsubscribe = onSnapshot(
-      q,
-      (snapshot) => {
-        const rows: ChatMessage[] = [];
-        snapshot.forEach((docSnap) => {
-          rows.push({
-            id: docSnap.id,
-            ...(docSnap.data() as Omit<ChatMessage, 'id'>),
-          });
-        });
-        rows.sort((a, b) => timestampToMs(a.createdAt) - timestampToMs(b.createdAt));
-        setMessages(rows);
-        setLoadingMessages(false);
-      },
+    activeUnsub = onSnapshot(
+      orderedQuery,
+      { includeMetadataChanges: true },
+      handleSnapshot,
       (err) => {
+        if (cancelled) return;
+        const msgText =
+          err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+        if (msgText.includes('index') || msgText.includes('failed-precondition')) {
+          // Automatic fallback if composite index is still building
+          const fallbackQuery = query(
+            collection(db, 'chats', activeChat.id, 'messages'),
+            where('memberUids', 'array-contains', currentUser.userId),
+            limit(500),
+          );
+          activeUnsub = onSnapshot(
+            fallbackQuery,
+            { includeMetadataChanges: true },
+            handleSnapshot,
+            (fallbackErr) => {
+              setLoadingMessages(false);
+              handleFirestoreError(
+                fallbackErr,
+                OperationType.LIST,
+                `chats/${activeChat.id}/messages`,
+                { rethrow: false },
+              );
+              if (cached.length === 0) {
+                setChatError('Unable to load messages for this chat.');
+              }
+            },
+          );
+          return;
+        }
         setLoadingMessages(false);
         handleFirestoreError(
           err,
@@ -490,11 +599,16 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
           `chats/${activeChat.id}/messages`,
           { rethrow: false },
         );
-        setChatError('Unable to load messages for this chat.');
+        if (cached.length === 0) {
+          setChatError('Unable to load messages for this chat.');
+        }
       },
     );
 
-    return unsubscribe;
+    return () => {
+      cancelled = true;
+      activeUnsub?.();
+    };
   }, [activeChat?.id, currentUser.userId]);
 
   useEffect(() => {
@@ -1261,10 +1375,12 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                     const handle = toUsernameLabel(contact.username);
                     const savedName = savedLinkNames[contact.userId];
                     const label = savedName || handle;
+                    const contactMeta = resolvedProfileMeta[contact.userId];
                     const presence = formatPresenceStatus(
-                      presenceMap[contact.userId],
-                      undefined,
+                      effectivePresenceMap[contact.userId],
+                      contactMeta?.updatedAt as ChatThread['updatedAt'],
                       viewerShowOnlineStatus,
+                      contactMeta ? contactMeta.showOnlineStatus !== false : true,
                     );
                     return (
                       <button
@@ -1421,7 +1537,7 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                   );
                   const anyOtherOnline = recipients.some(
                     (uid) =>
-                      formatPresenceStatus(presenceMap[uid], undefined, true)?.isOnline === true,
+                      formatPresenceStatus(effectivePresenceMap[uid], undefined, true)?.isOnline === true,
                   );
                   const isThreadDelivered = Boolean(
                     lastFromMe &&
@@ -1654,7 +1770,15 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                         <Users className="w-5 h-5" />
                       </div>
                     ) : (
-                      <Avatar photoData={meta.photoData} name={meta.title} size="sm" />
+                      <div className="relative shrink-0">
+                        <Avatar photoData={meta.photoData} name={meta.title} size="sm" />
+                        {meta.presence?.isOnline && (
+                          <span
+                            title="Online"
+                            className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#171D20]"
+                          />
+                        )}
+                      </div>
                     )}
                     <div className="min-w-0">
                       <div className="font-display font-bold text-sm sm:text-base truncate">
@@ -1789,7 +1913,7 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                     );
                     const anyRecipientOnline = recipients.some(
                       (uid) =>
-                        formatPresenceStatus(presenceMap[uid], undefined, true)?.isOnline === true,
+                        formatPresenceStatus(effectivePresenceMap[uid], undefined, true)?.isOnline === true,
                     );
                     const isDelivered = Boolean(
                       isMine &&

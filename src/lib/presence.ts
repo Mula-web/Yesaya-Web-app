@@ -5,7 +5,7 @@ import { timestampToMs } from './geo';
 import type { FirestoreTimestampLike, UserPresence } from '../types/yesaya';
 
 const ONLINE_WINDOW_MS = 3 * 60 * 1000;
-const HEARTBEAT_INTERVAL_MS = 90 * 1000;
+const HEARTBEAT_INTERVAL_MS = 45 * 1000;
 
 export function getPresenceVisibilityStorageKey(uid: string): string {
   return `yesaya_show_online_${uid}`;
@@ -68,12 +68,16 @@ export function usePresenceHeartbeat(
     syncPresence(isVisible);
 
     const interval = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
+      if (document.visibilityState === 'visible' && navigator.onLine !== false) {
         syncPresence(true);
       }
     }, HEARTBEAT_INTERVAL_MS);
 
     const onVisibilityChange = () => {
+      syncPresence(document.visibilityState === 'visible');
+    };
+
+    const onOnline = () => {
       syncPresence(document.visibilityState === 'visible');
     };
 
@@ -87,6 +91,8 @@ export function usePresenceHeartbeat(
 
     document.addEventListener('visibilitychange', onVisibilityChange);
     window.addEventListener('focus', onVisibilityChange);
+    window.addEventListener('pageshow', onOnline);
+    window.addEventListener('online', onOnline);
     window.addEventListener('pagehide', onPageHide);
 
     return () => {
@@ -94,6 +100,8 @@ export function usePresenceHeartbeat(
       window.clearInterval(interval);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('focus', onVisibilityChange);
+      window.removeEventListener('pageshow', onOnline);
+      window.removeEventListener('online', onOnline);
       window.removeEventListener('pagehide', onPageHide);
     };
   }, [userId, showOnlineStatus]);
@@ -103,8 +111,9 @@ export function formatPresenceStatus(
   presence: UserPresence | undefined,
   fallbackTimestamp?: FirestoreTimestampLike,
   viewerShowOnlineStatus = true,
+  targetShowOnlineStatus = true,
 ): { isOnline: boolean; label: string } | null {
-  if (!viewerShowOnlineStatus) {
+  if (!viewerShowOnlineStatus || targetShowOnlineStatus === false) {
     return null;
   }
   if (presence && presence.showOnlineStatus === false) {
@@ -123,25 +132,32 @@ export function formatPresenceStatus(
 
   const diffMin = Math.floor(diffMs / 60_000);
   if (diffMin < 1) {
-    return { isOnline: false, label: 'Last active just now' };
+    return { isOnline: false, label: 'Last seen just now' };
   }
   if (diffMin < 60) {
-    return { isOnline: false, label: `Active ${diffMin}m ago` };
+    return { isOnline: false, label: `Last seen ${diffMin}m ago` };
   }
-  const diffHours = Math.floor(diffMin / 60);
-  if (diffHours < 24) {
-    return { isOnline: false, label: `Active ${diffHours}h ago` };
+
+  const lastDate = new Date(lastMs);
+  const nowDate = new Date();
+  const timeStr = lastDate.toLocaleTimeString(undefined, {
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+
+  if (lastDate.toDateString() === nowDate.toDateString()) {
+    return { isOnline: false, label: `Last seen today at ${timeStr}` };
   }
-  const diffDays = Math.floor(diffHours / 24);
-  if (diffDays === 1) {
-    return { isOnline: false, label: 'Last active yesterday' };
+
+  const yesterday = new Date(nowDate);
+  yesterday.setDate(yesterday.getDate() - 1);
+  if (lastDate.toDateString() === yesterday.toDateString()) {
+    return { isOnline: false, label: `Last seen yesterday at ${timeStr}` };
   }
-  if (diffDays < 7) {
-    return { isOnline: false, label: `Last active ${diffDays}d ago` };
-  }
-  const dateLabel = new Date(lastMs).toLocaleDateString(undefined, {
+
+  const dateLabel = lastDate.toLocaleDateString(undefined, {
     month: 'short',
     day: 'numeric',
   });
-  return { isOnline: false, label: `Last active ${dateLabel}` };
+  return { isOnline: false, label: `Last seen ${dateLabel}` };
 }

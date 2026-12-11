@@ -17,6 +17,7 @@
         "longitude": { "type": "number" },
         "locationName": { "type": "string", "maxLength": 100 },
         "searchRadiusKm": { "type": "integer" },
+        "showOnlineStatus": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -126,6 +127,7 @@
         "authorPhotoData": { "type": "string", "maxLength": 300000 },
         "viewerUids": { "type": "array" },
         "viewedBy": { "type": "array" },
+        "viewedAtBy": { "type": "object", "description": "Map of viewer userId to timestamp (ms) when status was viewed" },
         "statusType": { "type": "string", "enum": ["text", "image", "video", "voice"] },
         "text": { "type": "string", "maxLength": 500 },
         "bgColorHex": { "type": "string", "maxLength": 16 },

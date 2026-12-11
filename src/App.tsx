@@ -18,13 +18,23 @@ import {
   where,
 } from 'firebase/firestore';
 import { Briefcase, Loader2, ShieldCheck, Sparkles } from 'lucide-react';
-import { auth, db, handleFirestoreError, OperationType } from './lib/firebase';
+import {
+  auth,
+  db,
+  handleFirestoreError,
+  OperationType,
+  reconnectFirestoreNetwork,
+} from './lib/firebase';
 import { timestampToMs } from './lib/geo';
 import { cleanUsernameValue, containsEmail, toUsernameLabel } from './lib/identity';
+import { loadOfflineAppSnapshot, saveOfflineItem } from './lib/offlineCache';
 import { loadShowOnlineStatus, usePresenceHeartbeat } from './lib/presence';
 import {
+  loadNotificationsEnabled,
   requestAppNotificationPermission,
   sendOSNotification,
+  subscribeDeviceToWebPush,
+  syncPushCatalogToServer,
   useOnlineStatus,
   usePWAInstall,
 } from './lib/pwa';
@@ -51,7 +61,7 @@ import { AppShell } from './components/AppShell';
 import { AuthGate } from './components/AuthGate';
 import { CallOverlay } from './components/CallOverlay';
 import { ChatsView } from './components/ChatsView';
-import { DiscoverView } from './components/DiscoverView';
+import { DiscoverView, type DiscoverMode } from './components/DiscoverView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { InstallPromptBanner } from './components/InstallPromptBanner';
 import { ProfileSetupModal } from './components/ProfileSetupModal';
@@ -79,18 +89,44 @@ function YesayaApp() {
   const [editProfileOpen, setEditProfileOpen] = useState(false);
 
   // Panel order: Chats (1st / default) -> Discover -> Status -> Profile
-  const [activeTab, setActiveTab] = useState<MainTab>('chats');
-  const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<MainTab>(() => {
+    if (typeof window === 'undefined') return 'chats';
+    const tabParam = new URLSearchParams(window.location.search).get('tab');
+    if (
+      tabParam === 'chats' ||
+      tabParam === 'discover' ||
+      tabParam === 'status' ||
+      tabParam === 'profile'
+    ) {
+      return tabParam;
+    }
+    return 'chats';
+  });
+  const [discoverInitialMode, setDiscoverInitialMode] = useState<DiscoverMode | undefined>(() => {
+    if (typeof window === 'undefined') return undefined;
+    const modeParam = new URLSearchParams(window.location.search).get('mode');
+    if (modeParam === 'people' || modeParam === 'activities' || modeParam === 'setup') {
+      return modeParam;
+    }
+    return undefined;
+  });
+  const [selectedChatId, setSelectedChatId] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    return new URLSearchParams(window.location.search).get('chat');
+  });
 
   const [linkRequests, setLinkRequests] = useState<LinkRequest[]>([]);
   const [chats, setChats] = useState<ChatThread[]>([]);
   const [statuses, setStatuses] = useState<StatusItem[]>([]);
   const [listings, setListings] = useState<DiscoverListing[]>([]);
+  const [discoverableUsers, setDiscoverableUsers] = useState<UserProfile[]>([]);
+  const [loadingUsers, setLoadingUsers] = useState(true);
   const [calls, setCalls] = useState<CallSession[]>([]);
 
   const [savedLinkNames, setSavedLinkNames] = useState<SavedLinkNamesMap>({});
   const [showOnlineStatus, setShowOnlineStatus] = useState<boolean>(true);
   const [presenceMap, setPresenceMap] = useState<Record<string, UserPresence>>({});
+  const [manualInstallBannerOpen, setManualInstallBannerOpen] = useState(false);
 
   // Semantic AI Matching
   const [semanticMatches, setSemanticMatches] = useState<Record<string, SemanticMatchResult>>({});
@@ -98,7 +134,7 @@ function YesayaApp() {
   const lastMatchSignatureRef = useRef<string>('');
   const matchTimerRef = useRef<number | null>(null);
 
-  // Notification trackers (skip initial snapshot replay)
+  // Notification trackers (skip initial snapshot replay for chat messages, track suggestions cleanly)
   const initializedReqNotifsRef = useRef(false);
   const seenReqIdsRef = useRef<Set<string>>(new Set());
   const initializedChatNotifsRef = useRef(false);
@@ -109,12 +145,68 @@ function YesayaApp() {
   selectedChatIdRef.current = selectedChatId;
 
   const isOnline = useOnlineStatus();
-  const pwa = usePWAInstall(24_000);
+  const pwa = usePWAInstall(1200);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
     localStorage.setItem('yesaya_theme', darkMode ? 'dark' : 'light');
   }, [darkMode]);
+
+  // Listen for Service Worker deep-link navigation messages (notification click)
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    const onSwMessage = (event: MessageEvent) => {
+      const data = event.data as { type?: string; url?: string } | undefined;
+      if (data?.type !== 'YESAYA_NAVIGATE' || !data.url) return;
+      try {
+        const parsed = new URL(data.url, window.location.origin);
+        const tabParam = parsed.searchParams.get('tab');
+        const modeParam = parsed.searchParams.get('mode');
+        const chatParam = parsed.searchParams.get('chat');
+        if (
+          tabParam === 'chats' ||
+          tabParam === 'discover' ||
+          tabParam === 'status' ||
+          tabParam === 'profile'
+        ) {
+          setActiveTab(tabParam);
+        }
+        if (modeParam === 'people' || modeParam === 'activities' || modeParam === 'setup') {
+          setDiscoverInitialMode(modeParam);
+        }
+        if (chatParam) {
+          setSelectedChatId(chatParam);
+          setActiveTab('chats');
+        }
+      } catch {
+        // Ignore malformed URL
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', onSwMessage);
+    return () => {
+      navigator.serviceWorker.removeEventListener('message', onSwMessage);
+    };
+  }, []);
+
+  // Reconnect Firestore network stream only when recovering from an offline state
+  useEffect(() => {
+    let wasOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    const onOffline = () => {
+      wasOffline = true;
+    };
+    const onOnline = () => {
+      if (wasOffline) {
+        wasOffline = false;
+        void reconnectFirestoreNetwork();
+      }
+    };
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('online', onOnline);
+    return () => {
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('online', onOnline);
+    };
+  }, []);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
@@ -127,6 +219,8 @@ function YesayaApp() {
         setChats([]);
         setStatuses([]);
         setListings([]);
+        setDiscoverableUsers([]);
+        setLoadingUsers(false);
         setCalls([]);
         setPresenceMap({});
         setSemanticMatches({});
@@ -134,8 +228,25 @@ function YesayaApp() {
         initializedReqNotifsRef.current = false;
         initializedChatNotifsRef.current = false;
       } else {
-        setProfileLoading(true);
         setShowOnlineStatus(loadShowOnlineStatus(user.uid));
+        const cached = loadOfflineAppSnapshot(user.uid);
+        if (cached.profile) {
+          setProfile(cached.profile);
+          setProfileLoading(false);
+        } else {
+          setProfileLoading(true);
+        }
+        if (cached.chats) setChats(cached.chats);
+        if (cached.linkRequests) setLinkRequests(cached.linkRequests);
+        if (cached.listings) setListings(cached.listings);
+        if (cached.statuses) setStatuses(cached.statuses);
+        if (cached.discoverableUsers) {
+          setDiscoverableUsers(cached.discoverableUsers);
+          setLoadingUsers(false);
+        } else {
+          setLoadingUsers(true);
+        }
+        if (cached.presenceMap) setPresenceMap(cached.presenceMap);
       }
     });
     return unsubscribe;
@@ -171,13 +282,18 @@ function YesayaApp() {
 
   useEffect(() => {
     if (!authReady || !uid) return;
-    setProfileLoading(true);
+    const cachedProfile = loadOfflineAppSnapshot(uid).profile;
+    if (!cachedProfile) {
+      setProfileLoading(true);
+    }
     const userRef = doc(db, 'users', uid);
     const unsubscribe = onSnapshot(
       userRef,
       (snap) => {
         if (snap.exists()) {
-          setProfile(snap.data() as UserProfile);
+          const data = snap.data() as UserProfile;
+          setProfile(data);
+          saveOfflineItem(`profile_${uid}`, data);
         } else {
           setProfile(null);
         }
@@ -211,6 +327,7 @@ function YesayaApp() {
         );
         list.sort((a, b) => timestampToMs(b.updatedAt) - timestampToMs(a.updatedAt));
         setLinkRequests(list);
+        saveOfflineItem(`requests_${uid}`, list);
 
         if (!initializedReqNotifsRef.current) {
           list.forEach((r) => seenReqIdsRef.current.add(r.id));
@@ -227,6 +344,7 @@ function YesayaApp() {
                 title: `New link request from ${toUsernameLabel(r.fromUsername)}`,
                 body: r.introMessage,
                 tag: `req-${r.id}`,
+                url: '/?tab=discover&mode=people',
               });
             }
           });
@@ -243,6 +361,7 @@ function YesayaApp() {
         where('memberUids', 'array-contains', uid),
         limit(100),
       ),
+      { includeMetadataChanges: true },
       (snap) => {
         const list: ChatThread[] = [];
         snap.forEach((d) =>
@@ -254,6 +373,7 @@ function YesayaApp() {
             timestampToMs(a.lastMessageAt || a.updatedAt),
         );
         setChats(list);
+        saveOfflineItem(`chats_${uid}`, list);
 
         if (!initializedChatNotifsRef.current) {
           list.forEach((c) => {
@@ -281,6 +401,7 @@ function YesayaApp() {
                   title: senderLabel,
                   body: c.lastMessageText || 'Sent a new message on yesaya',
                   tag: `chat-${c.id}`,
+                  url: `/?tab=chats&chat=${encodeURIComponent(c.id)}`,
                 });
               }
             } else if (msgMs > prevMs) {
@@ -330,6 +451,7 @@ function YesayaApp() {
         });
         list.sort((a, b) => timestampToMs(b.createdAt) - timestampToMs(a.createdAt));
         setStatuses(list);
+        saveOfflineItem(`statuses_${uid}`, list);
       },
       (err) => {
         handleFirestoreError(err, OperationType.LIST, 'statuses', { rethrow: false });
@@ -349,8 +471,32 @@ function YesayaApp() {
           if (data.userId) next[data.userId] = data;
         });
         setPresenceMap(next);
+        saveOfflineItem(`presence_${uid}`, next);
       },
       () => {},
+    );
+
+    const unsubUsers = onSnapshot(
+      query(
+        collection(db, 'users'),
+        where('discoverable', '==', true),
+        limit(250),
+      ),
+      (snap) => {
+        const list: UserProfile[] = [];
+        snap.forEach((docSnap) => {
+          const data = docSnap.data() as UserProfile;
+          if (data.userId && data.userId !== uid) {
+            list.push(data);
+          }
+        });
+        setDiscoverableUsers(list);
+        setLoadingUsers(false);
+        saveOfflineItem(`users_${uid}`, list);
+      },
+      () => {
+        setLoadingUsers(false);
+      },
     );
 
     // Scoped Discover Listings queries matching firestore.rules allow list predicate
@@ -376,6 +522,7 @@ function YesayaApp() {
           timestampToMs(a.updatedAt || a.createdAt),
       );
       setListings(arr);
+      saveOfflineItem(`listings_${uid}`, arr);
     };
 
     const unsubPublicListings = onSnapshot(
@@ -476,6 +623,7 @@ function YesayaApp() {
       unsubChats();
       unsubStatuses();
       unsubPresence();
+      unsubUsers();
       unsubPublicListings();
       unsubMineListings();
       unsubLinkListings();
@@ -483,9 +631,123 @@ function YesayaApp() {
     };
   }, [authReady, uid, hasProfile]);
 
+  // Keep Web Push subscription + server catalog synced so background alerts fire even when app is closed
+  useEffect(() => {
+    if (!profile) return;
+    if (
+      typeof window !== 'undefined' &&
+      'Notification' in window &&
+      Notification.permission === 'granted' &&
+      loadNotificationsEnabled()
+    ) {
+      void subscribeDeviceToWebPush({
+        userId: profile.userId,
+        username: profile.username,
+        interests: profile.interests || [],
+        locationName: profile.locationName,
+      });
+    }
+
+    const publicListings = listings
+      .filter((l) => l.status === 'open' && l.visibility !== 'links')
+      .slice(0, 80)
+      .map((l) => ({
+        id: l.id,
+        title: l.title,
+        kind: l.kind,
+        category: l.category,
+        creatorId: l.creatorId,
+        creatorUsername: l.creatorUsername,
+        areaName: l.areaName,
+        tags: l.tags || [],
+        lookingFor: l.lookingFor,
+      }));
+
+    const publicPeople = [profile, ...discoverableUsers]
+      .filter((u) => u.discoverable !== false && (u.interests || []).length > 0)
+      .slice(0, 120)
+      .map((u) => ({
+        userId: u.userId,
+        username: u.username,
+        interests: u.interests || [],
+        locationName: u.locationName,
+      }));
+
+    if (publicListings.length > 0 || publicPeople.length > 0) {
+      void syncPushCatalogToServer({ listings: publicListings, people: publicPeople });
+    }
+  }, [profile, listings, discoverableUsers]);
+
   const handleRunSemanticMatch = useCallback(
     (usersToMatch: UserProfile[], listingsToMatch: DiscoverListing[]) => {
       if (!profile || (profile.interests || []).length === 0) return;
+
+      const myLowerInterests = (profile.interests || [])
+        .map((i) => i.trim().toLowerCase())
+        .filter(Boolean);
+      const notifiedKey = `yesaya_notified_matches_${profile.userId}`;
+      let notifiedSet: Set<string>;
+      try {
+        const raw = localStorage.getItem(notifiedKey);
+        notifiedSet = new Set(raw ? (JSON.parse(raw) as string[]) : []);
+      } catch {
+        notifiedSet = new Set();
+      }
+      let immediateChanged = false;
+
+      // Immediate local interest-overlap notifications for BOTH open events & shared-interest people
+      for (const l of listingsToMatch) {
+        if (l.status !== 'open' || l.creatorId === profile.userId) continue;
+        if (notifiedSet.has(`listing:${l.id}`) || notifiedSet.has(l.id)) continue;
+        const haystack = [
+          ...(l.tagsLower || []),
+          l.title.toLowerCase(),
+          (l.lookingFor || '').toLowerCase(),
+        ].join(' ');
+        const matchedInterest = (profile.interests || []).find((i) =>
+          haystack.includes(i.trim().toLowerCase()),
+        );
+        if (matchedInterest) {
+          notifiedSet.add(`listing:${l.id}`);
+          immediateChanged = true;
+          const kindLabel = l.kind === 'opportunity' ? 'opportunity' : 'event';
+          void sendOSNotification({
+            title: `Join ${kindLabel} on yesaya: ${l.title}`,
+            body: `Matches your interest in ${matchedInterest} (${l.areaName || 'Nearby'})`,
+            tag: `match-event-${l.id}`,
+            url: '/?tab=discover&mode=activities',
+          });
+        }
+      }
+
+      for (const u of usersToMatch) {
+        if (u.userId === profile.userId || !(u.interestsLower || []).length) continue;
+        if (notifiedSet.has(`person:${u.userId}`) || notifiedSet.has(u.userId)) continue;
+        const sharedInterest = (u.interests || []).find((i) =>
+          myLowerInterests.includes(i.trim().toLowerCase()),
+        );
+        if (sharedInterest) {
+          notifiedSet.add(`person:${u.userId}`);
+          immediateChanged = true;
+          void sendOSNotification({
+            title: `People suggestion: ${toUsernameLabel(u.username)}`,
+            body: `Shares your interest in ${sharedInterest}${u.locationName ? ` · ${u.locationName}` : ''} — tap to link`,
+            tag: `match-person-${u.userId}`,
+            url: '/?tab=discover&mode=people',
+          });
+        }
+      }
+
+      if (immediateChanged) {
+        try {
+          localStorage.setItem(
+            notifiedKey,
+            JSON.stringify(Array.from(notifiedSet).slice(-120)),
+          );
+        } catch {
+          // ignore storage quota
+        }
+      }
 
       const userItems = usersToMatch
         .filter((u) => u.userId !== profile.userId && u.interests?.length > 0)
@@ -536,27 +798,39 @@ function YesayaApp() {
           const data = (await resp.json()) as { matches?: SemanticMatchResult[] };
           if (!Array.isArray(data.matches)) return;
           const map: Record<string, SemanticMatchResult> = {};
-          const notifiedKey = `yesaya_notified_matches_${profile.userId}`;
-          let notifiedSet: Set<string>;
+          let aiNotifiedSet: Set<string>;
           try {
             const raw = localStorage.getItem(notifiedKey);
-            notifiedSet = new Set(raw ? (JSON.parse(raw) as string[]) : []);
+            aiNotifiedSet = new Set(raw ? (JSON.parse(raw) as string[]) : []);
           } catch {
-            notifiedSet = new Set();
+            aiNotifiedSet = new Set();
           }
           let notifiedChanged = false;
 
           for (const m of data.matches) {
             map[m.id] = m;
-            if (m.score >= 60 && !notifiedSet.has(m.id)) {
+            if (m.score >= 55) {
               const matchedListing = listingsToMatch.find((l) => l.id === m.id);
-              if (matchedListing) {
-                notifiedSet.add(m.id);
+              if (matchedListing && !aiNotifiedSet.has(`listing:${m.id}`) && !aiNotifiedSet.has(m.id)) {
+                aiNotifiedSet.add(`listing:${m.id}`);
                 notifiedChanged = true;
                 void sendOSNotification({
-                  title: `New AI match (${m.score}%) on yesaya`,
-                  body: `${matchedListing.title} — ${m.reason || 'Matches your interests'}`,
-                  tag: `match-${matchedListing.id}`,
+                  title: `Suggested ${matchedListing.kind} (${m.score}% match): ${matchedListing.title}`,
+                  body: m.reason || 'Matches your interests — tap to join',
+                  tag: `match-event-${matchedListing.id}`,
+                  url: '/?tab=discover&mode=activities',
+                });
+              }
+
+              const matchedPerson = usersToMatch.find((u) => u.userId === m.id);
+              if (matchedPerson && !aiNotifiedSet.has(`person:${m.id}`) && !aiNotifiedSet.has(m.id)) {
+                aiNotifiedSet.add(`person:${m.id}`);
+                notifiedChanged = true;
+                void sendOSNotification({
+                  title: `Suggested connection (${m.score}% match): ${toUsernameLabel(matchedPerson.username)}`,
+                  body: m.reason || 'Shares similar interests — tap to link',
+                  tag: `match-person-${matchedPerson.userId}`,
+                  url: '/?tab=discover&mode=people',
                 });
               }
             }
@@ -566,7 +840,7 @@ function YesayaApp() {
             try {
               localStorage.setItem(
                 notifiedKey,
-                JSON.stringify(Array.from(notifiedSet).slice(-80)),
+                JSON.stringify(Array.from(aiNotifiedSet).slice(-120)),
               );
             } catch {
               // ignore storage quota
@@ -583,6 +857,14 @@ function YesayaApp() {
     },
     [profile],
   );
+
+  // Run root-level suggestion matching continuously even while on Chats/Status/Profile
+  useEffect(() => {
+    if (!profile) return;
+    if (discoverableUsers.length > 0 || listings.length > 0) {
+      handleRunSemanticMatch(discoverableUsers, listings);
+    }
+  }, [profile, discoverableUsers, listings, handleRunSemanticMatch]);
 
   const handleAddProfileInterest = async (interest: string) => {
     if (!profile) return;
@@ -763,13 +1045,46 @@ function YesayaApp() {
     );
   }
 
+  const notificationsGranted =
+    typeof window !== 'undefined' &&
+    'Notification' in window &&
+    Notification.permission === 'granted';
+
+  const handleTriggerAppInstall = async () => {
+    if (pwa.canInstallNatively) {
+      await pwa.promptInstall();
+      setManualInstallBannerOpen(false);
+    } else {
+      setManualInstallBannerOpen(true);
+    }
+  };
+
   if (!firebaseUser) {
     return (
-      <AuthGate
-        darkMode={darkMode}
-        onToggleDarkMode={toggleDarkMode}
-        invitedHandle={invitedHandle}
-      />
+      <>
+        <AuthGate
+          darkMode={darkMode}
+          onToggleDarkMode={toggleDarkMode}
+          invitedHandle={invitedHandle}
+          deviceLabel={pwa.deviceOs.label}
+          isAppInstalled={pwa.isInstalled}
+          onInstallAppClick={handleTriggerAppInstall}
+        />
+        {!pwa.isInstalled &&
+          (pwa.shouldShowDelayedBanner || manualInstallBannerOpen) && (
+            <InstallPromptBanner
+              deviceOs={pwa.deviceOs}
+              isIosSafari={pwa.isIosSafari}
+              canInstallNatively={pwa.canInstallNatively}
+              notificationsGranted={notificationsGranted}
+              onInstall={pwa.promptInstall}
+              onDismiss={() => {
+                setManualInstallBannerOpen(false);
+                pwa.dismissPrompt();
+              }}
+            />
+          )}
+      </>
     );
   }
 
@@ -783,11 +1098,6 @@ function YesayaApp() {
       />
     );
   }
-
-  const notificationsGranted =
-    typeof window !== 'undefined' &&
-    'Notification' in window &&
-    Notification.permission === 'granted';
 
   return (
     <>
@@ -807,6 +1117,8 @@ function YesayaApp() {
         activeStatusesCount={unreadStatusesCount}
         isOnline={isOnline}
         hideMobileBottomNav={activeTab === 'chats' && Boolean(selectedChatId)}
+        isAppInstalled={pwa.isInstalled}
+        onInstallAppClick={handleTriggerAppInstall}
       >
         {activeTab === 'chats' && (
           <ChatsView
@@ -827,6 +1139,8 @@ function YesayaApp() {
         {activeTab === 'discover' && (
           <DiscoverView
             currentUser={profile}
+            discoverableUsers={discoverableUsers}
+            loadingUsers={loadingUsers}
             presenceMap={presenceMap}
             viewerShowOnlineStatus={showOnlineStatus}
             linkRequests={linkRequests}
@@ -837,6 +1151,7 @@ function YesayaApp() {
             onRunSemanticMatch={handleRunSemanticMatch}
             onAddProfileInterest={handleAddProfileInterest}
             initialSearch={invitedHandle || ''}
+            initialMode={discoverInitialMode}
             onOpenChat={(chatId) => {
               setSelectedChatId(chatId);
               setActiveTab('chats');
@@ -852,12 +1167,14 @@ function YesayaApp() {
             currentUser={profile}
             statuses={statuses}
             linkRequests={linkRequests}
+            discoverableUsers={discoverableUsers}
             savedLinkNames={savedLinkNames}
             chats={chats}
             onOpenChat={(chatId) => {
               setSelectedChatId(chatId);
               setActiveTab('chats');
             }}
+            onGoToDiscover={() => setActiveTab('discover')}
           />
         )}
 
@@ -873,6 +1190,8 @@ function YesayaApp() {
             linkedCount={linkedCount}
             isAppInstalled={pwa.isInstalled}
             isIosSafari={pwa.isIosSafari}
+            deviceOs={pwa.deviceOs}
+            canInstallNatively={pwa.canInstallNatively}
             canPromptInstall={pwa.canPromptInstall}
             onInstallApp={pwa.promptInstall}
           />
@@ -889,17 +1208,32 @@ function YesayaApp() {
         />
       )}
 
-      {!activeCall && pwa.shouldShowDelayedBanner && (
-        <InstallPromptBanner
-          isIosSafari={pwa.isIosSafari}
-          notificationsGranted={notificationsGranted}
-          onInstall={pwa.promptInstall}
-          onEnableNotifications={async () => {
-            await requestAppNotificationPermission();
-          }}
-          onDismiss={pwa.dismissPrompt}
-        />
-      )}
+      {!activeCall &&
+        !pwa.isInstalled &&
+        (pwa.shouldShowDelayedBanner || manualInstallBannerOpen) && (
+          <InstallPromptBanner
+            deviceOs={pwa.deviceOs}
+            isIosSafari={pwa.isIosSafari}
+            canInstallNatively={pwa.canInstallNatively}
+            notificationsGranted={notificationsGranted}
+            onInstall={pwa.promptInstall}
+            onEnableNotifications={async () => {
+              const perm = await requestAppNotificationPermission();
+              if (perm === 'granted') {
+                await subscribeDeviceToWebPush({
+                  userId: profile.userId,
+                  username: profile.username,
+                  interests: profile.interests || [],
+                  locationName: profile.locationName,
+                });
+              }
+            }}
+            onDismiss={() => {
+              setManualInstallBannerOpen(false);
+              pwa.dismissPrompt();
+            }}
+          />
+        )}
 
       {editProfileOpen && (
         <ProfileSetupModal

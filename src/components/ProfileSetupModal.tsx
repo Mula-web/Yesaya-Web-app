@@ -20,6 +20,8 @@ import {
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { compressImageToRawBase64 } from '../lib/media';
 import { requestBrowserLocation } from '../lib/geo';
+import { loadShowOnlineStatus, writeUserPresence } from '../lib/presence';
+import { notifyServerProfileInterests } from '../lib/pwa';
 import {
   MAX_AVATAR_B64_CHARS,
   MAX_BIO_LENGTH,
@@ -210,6 +212,7 @@ export const ProfileSetupModal: React.FC<ProfileSetupModalProps> = ({
       const batch = writeBatch(db);
       const userRef = doc(db, 'users', firebaseUser.uid);
 
+      const showStatusPref = existingProfile?.showOnlineStatus ?? loadShowOnlineStatus(firebaseUser.uid);
       const userPayload: Record<string, unknown> = {
         userId: firebaseUser.uid,
         username: cleanUsername,
@@ -218,6 +221,7 @@ export const ProfileSetupModal: React.FC<ProfileSetupModalProps> = ({
         interests: cleanInterests,
         interestsLower: cleanInterestsLower,
         discoverable,
+        showOnlineStatus: showStatusPref,
         locationName: cleanLocationName,
         searchRadiusKm: clampedRadius,
         updatedAt: serverTimestamp(),
@@ -272,6 +276,12 @@ export const ProfileSetupModal: React.FC<ProfileSetupModalProps> = ({
 
       await batch.commit();
 
+      void writeUserPresence({
+        userId: firebaseUser.uid,
+        isOnline: showStatusPref,
+        showOnlineStatus: showStatusPref,
+      });
+
       const savedProfile: UserProfile = {
         userId: firebaseUser.uid,
         username: cleanUsername,
@@ -281,11 +291,20 @@ export const ProfileSetupModal: React.FC<ProfileSetupModalProps> = ({
         interests: cleanInterests,
         interestsLower: cleanInterestsLower,
         discoverable,
+        showOnlineStatus: showStatusPref,
         latitude,
         longitude,
         locationName: cleanLocationName,
         searchRadiusKm: clampedRadius,
       };
+      if (discoverable && cleanInterests.length > 0) {
+        void notifyServerProfileInterests({
+          userId: firebaseUser.uid,
+          username: cleanUsername,
+          interests: cleanInterests,
+          locationName: cleanLocationName,
+        });
+      }
       onSaved?.(savedProfile);
       onClose?.();
     } catch (err) {

@@ -14,13 +14,19 @@ import {
   Share2,
   Sun,
 } from 'lucide-react';
-import { auth } from '../lib/firebase';
+import { doc, serverTimestamp, updateDoc } from 'firebase/firestore';
+import { auth, db } from '../lib/firebase';
 import { cleanUsernameValue, toUsernameLabel } from '../lib/identity';
 import { saveShowOnlineStatus, writeUserPresence } from '../lib/presence';
 import {
   loadNotificationsEnabled,
   requestAppNotificationPermission,
   saveNotificationsEnabled,
+  sendOSNotification,
+  sendTestWebPush,
+  subscribeDeviceToWebPush,
+  unsubscribeDeviceFromWebPush,
+  type DeviceOsInfo,
 } from '../lib/pwa';
 import type { UserProfile } from '../types/yesaya';
 import { Avatar } from './Avatar';
@@ -37,6 +43,8 @@ interface ProfileViewProps {
   linkedCount: number;
   isAppInstalled: boolean;
   isIosSafari: boolean;
+  deviceOs?: DeviceOsInfo;
+  canInstallNatively?: boolean;
   canPromptInstall: boolean;
   onInstallApp: () => Promise<'accepted' | 'dismissed' | 'ios' | 'unavailable'>;
 }
@@ -51,6 +59,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   linkedCount,
   isAppInstalled,
   isIosSafari,
+  deviceOs,
+  canInstallNatively = false,
   canPromptInstall,
   onInstallApp,
 }) => {
@@ -99,15 +109,23 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     await handleCopyInvite();
   };
 
+  const [sendingTestAlert, setSendingTestAlert] = useState(false);
+
   const handleToggleOnlineVisibility = async () => {
     const next = !showOnlineStatus;
     saveShowOnlineStatus(profile.userId, next);
     onToggleShowOnlineStatus(next);
-    await writeUserPresence({
-      userId: profile.userId,
-      isOnline: next,
-      showOnlineStatus: next,
-    });
+    await Promise.all([
+      writeUserPresence({
+        userId: profile.userId,
+        isOnline: next,
+        showOnlineStatus: next,
+      }),
+      updateDoc(doc(db, 'users', profile.userId), {
+        showOnlineStatus: next,
+        updatedAt: serverTimestamp(),
+      }).catch(() => {}),
+    ]);
   };
 
   const handleToggleNotifications = async () => {
@@ -117,7 +135,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       if (perm === 'granted') {
         saveNotificationsEnabled(true);
         setNotificationsEnabled(true);
-        setNotifStatusLabel('Active (messages, calls, requests & AI matches)');
+        await subscribeDeviceToWebPush({
+          userId: profile.userId,
+          username: profile.username,
+          interests: profile.interests || [],
+          locationName: profile.locationName,
+        });
+        setNotifStatusLabel('Active — background push enabled for events, people, messages & calls');
       } else {
         setNotifStatusLabel('Blocked in browser settings — allow notifications to enable');
       }
@@ -127,9 +151,43 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     const next = !notificationsEnabled;
     saveNotificationsEnabled(next);
     setNotificationsEnabled(next);
+    if (next) {
+      await subscribeDeviceToWebPush({
+        userId: profile.userId,
+        username: profile.username,
+        interests: profile.interests || [],
+        locationName: profile.locationName,
+      });
+    } else {
+      await unsubscribeDeviceFromWebPush();
+    }
     setNotifStatusLabel(
-      next ? 'Active (messages, calls, requests & AI matches)' : 'Paused',
+      next ? 'Active — background push enabled for events, people, messages & calls' : 'Paused',
     );
+  };
+
+  const handleSendTestAlert = async () => {
+    setSendingTestAlert(true);
+    try {
+      await subscribeDeviceToWebPush({
+        userId: profile.userId,
+        username: profile.username,
+        interests: profile.interests || [],
+        locationName: profile.locationName,
+      });
+      const pushOk = await sendTestWebPush();
+      if (!pushOk) {
+        await sendOSNotification({
+          title: 'yesaya background alerts active',
+          body: 'You will receive alerts for events to join and people who share your interests even when yesaya is closed.',
+          tag: 'yesaya-test-local',
+          url: '/?tab=discover',
+        });
+      }
+      setNotifStatusLabel('Test alert dispatched! Background event & people alerts are ready.');
+    } finally {
+      setSendingTestAlert(false);
+    }
   };
 
   const handleInstallClick = async () => {
@@ -268,28 +326,45 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </button>
           </div>
 
-          <div className="p-5 flex items-center justify-between gap-4">
-            <div className="flex items-center gap-3">
-              <BellRing className="w-5 h-5 text-[#E55828] shrink-0" />
-              <div>
-                <div className="text-sm font-bold">Notifications &amp; Smart Alerts</div>
-                <div className="text-xs text-[#5A6570] dark:text-[#9BA7AE]">
-                  {notifStatusLabel}
+          <div className="p-5 space-y-2.5">
+            <div className="flex items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <BellRing className="w-5 h-5 text-[#E55828] shrink-0" />
+                <div>
+                  <div className="text-sm font-bold">Notifications &amp; Background Alerts</div>
+                  <div className="text-xs text-[#5A6570] dark:text-[#9BA7AE]">
+                    {notifStatusLabel}
+                  </div>
                 </div>
               </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {typeof window !== 'undefined' &&
+                  'Notification' in window &&
+                  Notification.permission === 'granted' &&
+                  notificationsEnabled && (
+                    <button
+                      type="button"
+                      onClick={handleSendTestAlert}
+                      disabled={sendingTestAlert}
+                      className="px-3 py-2 rounded-xl bg-[#FCE3D7] dark:bg-[#3A2117] text-[#A83814] dark:text-[#F4A184] text-xs font-bold cursor-pointer disabled:opacity-60"
+                    >
+                      {sendingTestAlert ? 'Sending...' : 'Test Alert'}
+                    </button>
+                  )}
+                <button
+                  type="button"
+                  onClick={handleToggleNotifications}
+                  className="px-4 py-2 rounded-xl bg-[#F7F6F2] dark:bg-[#101416] border border-[#E4DFD6] dark:border-[#263035] text-xs font-bold cursor-pointer"
+                >
+                  {typeof window !== 'undefined' &&
+                  'Notification' in window &&
+                  Notification.permission === 'granted' &&
+                  notificationsEnabled
+                    ? 'Pause Alerts'
+                    : 'Enable Alerts'}
+                </button>
+              </div>
             </div>
-            <button
-              type="button"
-              onClick={handleToggleNotifications}
-              className="px-4 py-2 rounded-xl bg-[#F7F6F2] dark:bg-[#101416] border border-[#E4DFD6] dark:border-[#263035] text-xs font-bold cursor-pointer shrink-0"
-            >
-              {typeof window !== 'undefined' &&
-              'Notification' in window &&
-              Notification.permission === 'granted' &&
-              notificationsEnabled
-                ? 'Pause Alerts'
-                : 'Enable Alerts'}
-            </button>
           </div>
 
           <div className="p-5 space-y-2.5">
@@ -298,12 +373,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 <Download className="w-5 h-5 text-[#E55828] shrink-0" />
                 <div>
                   <div className="text-sm font-bold">
-                    <YesayaWordmark /> Device Icon (~1 MB)
+                    <YesayaWordmark /> App Icon ({deviceOs?.label || 'Your Device'} ·{' '}
+                    {deviceOs?.browserLabel || 'Browser'})
                   </div>
                   <div className="text-xs text-[#5A6570] dark:text-[#9BA7AE]">
                     {isAppInstalled
-                      ? 'Installed on your device with offline support'
-                      : 'Add app icon for instant launch and offline chat access'}
+                      ? `Installed on your ${deviceOs?.label || 'device'} with offline support`
+                      : `Add icon to your ${deviceOs?.label || 'device'} for instant launch & offline access`}
                   </div>
                 </div>
               </div>
@@ -317,16 +393,33 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   onClick={handleInstallClick}
                   className="px-4 py-2 rounded-xl solar-gradient text-white text-xs font-bold cursor-pointer shrink-0"
                 >
-                  {canPromptInstall ? 'Add Icon' : 'Install Guide'}
+                  {canInstallNatively
+                    ? `Install on ${deviceOs?.label || 'Device'}`
+                    : canPromptInstall
+                      ? 'Add Icon'
+                      : `Add to ${deviceOs?.label || 'Device'}`}
                 </button>
               )}
             </div>
 
             {showIosHelp && !isAppInstalled && (
-              <div className="p-3 rounded-xl bg-[#F7F6F2] dark:bg-[#101416] border border-[#E4DFD6] dark:border-[#263035] text-xs text-[#5A6570] dark:text-[#9BA7AE]">
-                {isIosSafari
-                  ? 'Tap the Share button in Safari, then choose "Add to Home Screen".'
-                  : 'Open your browser menu (⋮) and tap "Install app" or "Add to Home Screen" to place yesaya on your device.'}
+              <div className="p-3.5 rounded-xl bg-[#F7F6F2] dark:bg-[#101416] border border-[#E4DFD6] dark:border-[#263035] text-xs text-[#5A6570] dark:text-[#9BA7AE] space-y-1.5">
+                <div className="font-bold text-[#182026] dark:text-[#EBF0F2]">
+                  Steps for {deviceOs?.label || 'your device'} ({deviceOs?.browserLabel || 'Browser'})
+                </div>
+                {deviceOs?.steps && deviceOs.steps.length > 0 ? (
+                  <ol className="list-decimal list-inside space-y-1">
+                    {deviceOs.steps.map((step, idx) => (
+                      <li key={idx}>{step}</li>
+                    ))}
+                  </ol>
+                ) : (
+                  <p>
+                    {isIosSafari
+                      ? 'Tap the Share button in Safari, then choose "Add to Home Screen".'
+                      : 'Open your browser menu and tap "Install app" or "Add to Home Screen".'}
+                  </p>
+                )}
               </div>
             )}
           </div>

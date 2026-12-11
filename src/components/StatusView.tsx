@@ -2,8 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   arrayUnion,
   collection,
-  doc,
   deleteDoc,
+  doc,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -11,11 +11,16 @@ import {
 import {
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
+  Compass,
   Eye,
   Film,
   Image as ImageIcon,
   Loader2,
+  MessageCircle,
   Mic,
+  Pause,
+  Play,
   Plus,
   Radio,
   Send,
@@ -55,9 +60,11 @@ interface StatusViewProps {
   currentUser: UserProfile;
   statuses: StatusItem[];
   linkRequests: LinkRequest[];
+  discoverableUsers?: UserProfile[];
   savedLinkNames?: SavedLinkNamesMap;
   chats?: ChatThread[];
   onOpenChat?: (chatId: string) => void;
+  onGoToDiscover?: () => void;
 }
 
 interface StatusGroup {
@@ -70,13 +77,23 @@ interface StatusGroup {
   latestCreatedAtMs: number;
 }
 
+interface StatusViewerEntry {
+  userId: string;
+  displayName: string;
+  usernameHandle: string;
+  photoData?: string;
+  viewedAtMs: number;
+}
+
 export const StatusView: React.FC<StatusViewProps> = ({
   currentUser,
   statuses,
   linkRequests,
+  discoverableUsers = [],
   savedLinkNames = {},
   chats = [],
   onOpenChat,
+  onGoToDiscover,
 }) => {
   const [composerOpen, setComposerOpen] = useState(false);
   const [statusType, setStatusType] = useState<StatusType>('text');
@@ -101,9 +118,15 @@ export const StatusView: React.FC<StatusViewProps> = ({
   const [viewerGroupUid, setViewerGroupUid] = useState<string | null>(null);
   const [viewerIndex, setViewerIndex] = useState(0);
   const [progressPct, setProgressPct] = useState(0);
+  const [isPaused, setIsPaused] = useState(false);
+  const [storyViewersOpen, setStoryViewersOpen] = useState(false);
+  const [panelViewersStatusId, setPanelViewersStatusId] = useState<string | null>(null);
+  const [openingViewerChatUid, setOpeningViewerChatUid] = useState<string | null>(null);
   const [replyText, setReplyText] = useState('');
   const [sendingReply, setSendingReply] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  const recordedViewsRef = useRef<Set<string>>(new Set());
 
   const linkedUserIds = useMemo(() => {
     const ids = new Set<string>([currentUser.userId]);
@@ -115,6 +138,90 @@ export const StatusView: React.FC<StatusViewProps> = ({
     }
     return Array.from(ids);
   }, [linkRequests, currentUser.userId]);
+
+  // Known profile lookup map for resolving status viewer names & avatars
+  const userLookupMap = useMemo(() => {
+    const map = new Map<
+      string,
+      { username: string; displayName: string; photoData?: string }
+    >();
+
+    for (const u of discoverableUsers) {
+      if (!u.userId) continue;
+      map.set(u.userId, {
+        username: cleanUsernameValue(u.username) || 'yesaya_user',
+        displayName: toUsernameLabel(u.username),
+        photoData: u.photoData,
+      });
+    }
+
+    for (const req of linkRequests) {
+      if (req.fromUserId && req.fromUserId !== currentUser.userId) {
+        const existing = map.get(req.fromUserId);
+        map.set(req.fromUserId, {
+          username: cleanUsernameValue(req.fromUsername) || existing?.username || 'yesaya_user',
+          displayName: toUsernameLabel(req.fromUsername || existing?.username),
+          photoData: req.fromPhotoData || existing?.photoData,
+        });
+      }
+      if (req.toUserId && req.toUserId !== currentUser.userId) {
+        const existing = map.get(req.toUserId);
+        map.set(req.toUserId, {
+          username: cleanUsernameValue(req.toUsername) || existing?.username || 'yesaya_user',
+          displayName: toUsernameLabel(req.toUsername || existing?.username),
+          photoData: req.toPhotoData || existing?.photoData,
+        });
+      }
+    }
+
+    for (const chat of chats) {
+      if (!chat.memberNames) continue;
+      for (const [uid, name] of Object.entries(chat.memberNames)) {
+        if (!uid || uid === currentUser.userId) continue;
+        if (!map.has(uid)) {
+          map.set(uid, {
+            username: cleanUsernameValue(name) || 'yesaya_user',
+            displayName: name?.startsWith('@') ? name : toUsernameLabel(name),
+          });
+        }
+      }
+    }
+
+    return map;
+  }, [discoverableUsers, linkRequests, chats, currentUser.userId]);
+
+  const getStatusViewers = (item: StatusItem | null | undefined): StatusViewerEntry[] => {
+    if (!item) return [];
+    const seenUids = new Set<string>();
+    const entries: StatusViewerEntry[] = [];
+
+    const rawUids = [
+      ...(item.viewedBy || []),
+      ...Object.keys(item.viewedAtBy || {}),
+    ];
+
+    for (const viewerUid of rawUids) {
+      if (!viewerUid || viewerUid === item.userId || seenUids.has(viewerUid)) continue;
+      seenUids.add(viewerUid);
+      const info = userLookupMap.get(viewerUid);
+      const handle = info ? toUsernameLabel(info.username) : 'Linked contact';
+      const saved = savedLinkNames[viewerUid];
+      const rawTime = item.viewedAtBy?.[viewerUid];
+      entries.push({
+        userId: viewerUid,
+        displayName: saved || info?.displayName || handle,
+        usernameHandle: handle,
+        photoData: info?.photoData,
+        viewedAtMs: typeof rawTime === 'number' && Number.isFinite(rawTime) ? rawTime : 0,
+      });
+    }
+
+    entries.sort((a, b) => {
+      if (b.viewedAtMs !== a.viewedAtMs) return b.viewedAtMs - a.viewedAtMs;
+      return a.displayName.localeCompare(b.displayName);
+    });
+    return entries;
+  };
 
   // Group statuses by author chronologically (oldest -> newest within each user's story reel)
   const { myStatuses, recentGroups, viewedGroups, groupByUid } = useMemo(() => {
@@ -143,7 +250,7 @@ export const StatusView: React.FC<StatusViewProps> = ({
       const group: StatusGroup = {
         userId: uid,
         username: latest.username,
-        displayLabel: uid === currentUser.userId ? 'My Status' : savedName || handle,
+        displayLabel: uid === currentUser.userId ? 'My status' : savedName || handle,
         photoData: latest.authorPhotoData,
         items: sorted,
         hasUnviewed,
@@ -170,29 +277,56 @@ export const StatusView: React.FC<StatusViewProps> = ({
 
   const activeGroup = viewerGroupUid ? groupByUid.get(viewerGroupUid) || null : null;
   const activeItem = activeGroup ? activeGroup.items[viewerIndex] || null : null;
+  const activeItemViewers = useMemo(
+    () => (activeItem?.userId === currentUser.userId ? getStatusViewers(activeItem) : []),
+    [activeItem, currentUser.userId, userLookupMap, savedLinkNames],
+  );
 
-  // Mark viewed whenever an item opens
+  const panelViewersStatus = useMemo(
+    () =>
+      panelViewersStatusId
+        ? myStatuses.find((s) => s.id === panelViewersStatusId) || null
+        : null,
+    [myStatuses, panelViewersStatusId],
+  );
+  const panelViewersList = useMemo(
+    () => getStatusViewers(panelViewersStatus),
+    [panelViewersStatus, userLookupMap, savedLinkNames],
+  );
+
+  // Mark viewed with timestamp whenever an item opens
   useEffect(() => {
     if (!activeItem) return;
-    if (
-      activeItem.userId !== currentUser.userId &&
-      !activeItem.viewedBy?.includes(currentUser.userId)
-    ) {
-      void updateDoc(doc(db, 'statuses', activeItem.id), {
-        viewedBy: arrayUnion(currentUser.userId),
-        updatedAt: serverTimestamp(),
-      }).catch(() => {});
-    }
-  }, [activeItem?.id, currentUser.userId]);
+    if (activeItem.userId === currentUser.userId) return;
+
+    const alreadyInArray = activeItem.viewedBy?.includes(currentUser.userId);
+    const alreadyHasTs = typeof activeItem.viewedAtBy?.[currentUser.userId] === 'number';
+    if (alreadyInArray && alreadyHasTs) return;
+    if (recordedViewsRef.current.has(activeItem.id)) return;
+
+    recordedViewsRef.current.add(activeItem.id);
+    void updateDoc(doc(db, 'statuses', activeItem.id), {
+      viewedBy: arrayUnion(currentUser.userId),
+      [`viewedAtBy.${currentUser.userId}`]: Date.now(),
+      updatedAt: serverTimestamp(),
+    }).catch(() => {
+      recordedViewsRef.current.delete(activeItem.id);
+    });
+  }, [activeItem?.id, activeItem?.userId, currentUser.userId]);
 
   const goNextStory = () => {
     if (!activeGroup) return;
+    setStoryViewersOpen(false);
+    setIsPaused(false);
     if (viewerIndex + 1 < activeGroup.items.length) {
       setViewerIndex((i) => i + 1);
       setProgressPct(0);
       return;
     }
-    // Move to next group if any
+    if (activeGroup.userId === currentUser.userId) {
+      setViewerGroupUid(null);
+      return;
+    }
     const orderedUids = [...recentGroups, ...viewedGroups].map((g) => g.userId);
     const curPos = orderedUids.indexOf(activeGroup.userId);
     if (curPos >= 0 && curPos + 1 < orderedUids.length) {
@@ -206,8 +340,14 @@ export const StatusView: React.FC<StatusViewProps> = ({
 
   const goPrevStory = () => {
     if (!activeGroup) return;
+    setStoryViewersOpen(false);
+    setIsPaused(false);
     if (viewerIndex > 0) {
       setViewerIndex((i) => i - 1);
+      setProgressPct(0);
+      return;
+    }
+    if (activeGroup.userId === currentUser.userId) {
       setProgressPct(0);
       return;
     }
@@ -222,21 +362,23 @@ export const StatusView: React.FC<StatusViewProps> = ({
     }
   };
 
-  // Auto-advance timer for text & image stories (pause during video/voice playback or while typing reply)
+  const goNextStoryRef = useRef(goNextStory);
+  goNextStoryRef.current = goNextStory;
+
+  // Auto-advance timer for text & image stories (pauses when paused, inspecting viewers, or typing reply)
   useEffect(() => {
     if (!activeItem) {
       setProgressPct(0);
       return;
     }
     const isTimed = activeItem.statusType === 'text' || activeItem.statusType === 'image';
-    if (!isTimed || replyText.trim().length > 0) {
+    if (!isTimed || isPaused || storyViewersOpen || replyText.trim().length > 0) {
       return;
     }
 
     const durationMs = 5500;
     const stepMs = 50;
-    let elapsed = 0;
-    setProgressPct(0);
+    let elapsed = (progressPct / 100) * durationMs;
 
     const timer = window.setInterval(() => {
       elapsed += stepMs;
@@ -244,19 +386,25 @@ export const StatusView: React.FC<StatusViewProps> = ({
       setProgressPct(pct);
       if (elapsed >= durationMs) {
         window.clearInterval(timer);
-        goNextStory();
+        goNextStoryRef.current();
       }
     }, stepMs);
 
     return () => window.clearInterval(timer);
-  }, [activeItem?.id, replyText]);
+  }, [activeItem?.id, isPaused, storyViewersOpen, replyText]);
 
-  const resetComposer = () => {
+  const resetComposer = (initialType: StatusType = 'text') => {
     setText('');
     setMediaData(undefined);
     setMediaDurationMs(0);
-    setStatusType('text');
+    setStatusType(initialType);
     setError(null);
+  };
+
+  const openQuickComposer = (initialType: StatusType) => {
+    stopVoiceRecording(true);
+    resetComposer(initialType);
+    setComposerOpen(true);
   };
 
   const handlePhotoPick = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -462,6 +610,7 @@ export const StatusView: React.FC<StatusViewProps> = ({
         displayName: currentUser.username,
         viewerUids: linkedUserIds,
         viewedBy: [],
+        viewedAtBy: {},
         statusType,
         text: cleanText.slice(0, 500),
         bgColorHex,
@@ -494,8 +643,17 @@ export const StatusView: React.FC<StatusViewProps> = ({
     setDeletingId(statusId);
     try {
       await deleteDoc(doc(db, 'statuses', statusId));
+      if (panelViewersStatusId === statusId) {
+        setPanelViewersStatusId(null);
+      }
       if (activeItem?.id === statusId) {
-        setViewerGroupUid(null);
+        setStoryViewersOpen(false);
+        if (activeGroup && activeGroup.items.length > 1) {
+          setViewerIndex((idx) => Math.max(0, Math.min(idx, activeGroup.items.length - 2)));
+          setProgressPct(0);
+        } else {
+          setViewerGroupUid(null);
+        }
       }
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, `statuses/${statusId}`, {
@@ -504,6 +662,27 @@ export const StatusView: React.FC<StatusViewProps> = ({
       setError('Could not delete status.');
     } finally {
       setDeletingId(null);
+    }
+  };
+
+  const handleMessageViewer = async (viewer: StatusViewerEntry) => {
+    if (!onOpenChat || openingViewerChatUid) return;
+    setOpeningViewerChatUid(viewer.userId);
+    try {
+      const chatId = await openOrCreateDirectChat({
+        currentUser,
+        otherUid: viewer.userId,
+        otherName: viewer.displayName,
+        existingChats: chats,
+      });
+      setStoryViewersOpen(false);
+      setViewerGroupUid(null);
+      setPanelViewersStatusId(null);
+      onOpenChat(chatId);
+    } catch {
+      setError('Could not open chat with this contact.');
+    } finally {
+      setOpeningViewerChatUid(null);
     }
   };
 
@@ -550,11 +729,13 @@ export const StatusView: React.FC<StatusViewProps> = ({
     }
   };
 
-  const openGroupViewer = (uid: string, startUnviewed = true) => {
+  const openGroupViewer = (uid: string, startUnviewed = true, explicitIndex?: number) => {
     const group = groupByUid.get(uid);
     if (!group || group.items.length === 0) return;
     let startIdx = 0;
-    if (startUnviewed && uid !== currentUser.userId) {
+    if (typeof explicitIndex === 'number') {
+      startIdx = Math.max(0, Math.min(explicitIndex, group.items.length - 1));
+    } else if (startUnviewed && uid !== currentUser.userId) {
       const firstUnviewed = group.items.findIndex(
         (i) => !i.viewedBy?.includes(currentUser.userId),
       );
@@ -563,8 +744,21 @@ export const StatusView: React.FC<StatusViewProps> = ({
     setViewerGroupUid(uid);
     setViewerIndex(startIdx);
     setProgressPct(0);
+    setIsPaused(false);
+    setStoryViewersOpen(false);
     setReplyText('');
   };
+
+  const myLatestStatus = myStatuses.length > 0 ? myStatuses[myStatuses.length - 1] : null;
+  const totalMyViews = useMemo(() => {
+    const uniqueViewers = new Set<string>();
+    for (const s of myStatuses) {
+      for (const v of getStatusViewers(s)) {
+        uniqueViewers.add(v.userId);
+      }
+    }
+    return uniqueViewers.size;
+  }, [myStatuses, userLookupMap, savedLinkNames]);
 
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
@@ -573,15 +767,12 @@ export const StatusView: React.FC<StatusViewProps> = ({
           <div>
             <h1 className="font-display text-2xl font-extrabold tracking-tight">Status</h1>
             <p className="text-xs text-[#5A6570] dark:text-[#9BA7AE]">
-              Share photos, videos, voice notes &amp; thoughts for 24 hours
+              24-hour photos, videos, voice notes &amp; text for linked contacts
             </p>
           </div>
           <button
             type="button"
-            onClick={() => {
-              resetComposer();
-              setComposerOpen(true);
-            }}
+            onClick={() => openQuickComposer('text')}
             className="min-h-[40px] px-4 py-2 rounded-xl solar-gradient text-white text-xs sm:text-sm font-bold flex items-center gap-1.5 shadow-xs cursor-pointer shrink-0"
           >
             <Plus className="w-4 h-4" />
@@ -590,88 +781,237 @@ export const StatusView: React.FC<StatusViewProps> = ({
         </div>
       </header>
 
-      <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-8 py-6">
-        <div className="max-w-4xl mx-auto space-y-6">
+      <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-8 py-5">
+        <div className="max-w-4xl mx-auto space-y-5">
           {error && (
-            <div className="p-3.5 rounded-2xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 text-sm text-red-700 dark:text-red-300">
-              {error}
+            <div className="p-3.5 rounded-2xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 text-sm text-red-700 dark:text-red-300 flex items-center justify-between gap-2">
+              <span>{error}</span>
+              <button
+                type="button"
+                onClick={() => setError(null)}
+                className="p-1 rounded-lg hover:bg-red-100 dark:hover:bg-red-900/50 cursor-pointer"
+                aria-label="Dismiss error"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
           )}
 
-          {/* WhatsApp-style "My Status" Row */}
-          <section className="bg-white dark:bg-[#171D20] border border-[#E4DFD6] dark:border-[#263035] rounded-3xl p-4 flex items-center justify-between gap-4">
-            <button
-              type="button"
-              onClick={() => {
-                if (myStatuses.length > 0) {
-                  openGroupViewer(currentUser.userId, false);
-                } else {
-                  resetComposer();
-                  setComposerOpen(true);
-                }
-              }}
-              className="flex items-center gap-3.5 min-w-0 flex-1 text-left cursor-pointer"
-            >
-              <div
-                className={`relative rounded-full p-[3px] shrink-0 ${
-                  myStatuses.length > 0
-                    ? 'bg-gradient-to-tr from-[#E55828] to-[#ECA026]'
-                    : 'bg-transparent'
-                }`}
-              >
-                <div className="rounded-full bg-white dark:bg-[#171D20] p-[2px]">
-                  <Avatar
-                    photoData={currentUser.photoData}
-                    name={cleanUsernameValue(currentUser.username) || 'Y'}
-                    size="md"
-                  />
-                </div>
-                {myStatuses.length === 0 && (
-                  <span className="absolute bottom-0 right-0 w-5 h-5 rounded-full solar-gradient text-white ring-2 ring-white dark:ring-[#171D20] flex items-center justify-center">
-                    <Plus className="w-3 h-3 stroke-[3]" />
-                  </span>
-                )}
-              </div>
-
-              <div className="min-w-0">
-                <div className="font-display font-bold text-sm sm:text-base">My status</div>
-                <div className="text-xs text-[#5A6570] dark:text-[#9BA7AE] truncate">
-                  {myStatuses.length > 0
-                    ? `${myStatuses.length} active ${
-                        myStatuses.length === 1 ? 'update' : 'updates'
-                      } · Updated ${formatRelativeTime(
-                        myStatuses[myStatuses.length - 1].createdAt,
-                      )}`
-                    : 'Tap to post a photo, video, voice note, or text'}
-                </div>
-              </div>
-            </button>
-
-            <div className="flex items-center gap-2 shrink-0">
-              {myStatuses.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => openGroupViewer(currentUser.userId, false)}
-                  className="px-3 py-1.5 rounded-xl bg-[#F7F6F2] dark:bg-[#101416] border border-[#E4DFD6] dark:border-[#263035] text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Eye className="w-3.5 h-3.5 text-[#E55828]" />
-                  <span className="tabular-nums">
-                    {myStatuses[myStatuses.length - 1].viewedBy?.length || 0}
-                  </span>
-                </button>
-              )}
+          {/* WhatsApp-style "My status" Card + 1-Tap Quick Post Bar */}
+          <section className="bg-white dark:bg-[#171D20] border border-[#E4DFD6] dark:border-[#263035] rounded-3xl overflow-hidden">
+            <div className="p-4 flex items-center justify-between gap-3">
               <button
                 type="button"
                 onClick={() => {
-                  resetComposer();
-                  setComposerOpen(true);
+                  if (myStatuses.length > 0) {
+                    openGroupViewer(currentUser.userId, false, 0);
+                  } else {
+                    openQuickComposer('text');
+                  }
                 }}
-                aria-label="Create new status"
-                className="min-h-[38px] min-w-[38px] rounded-xl bg-[#FBE4DA] dark:bg-[#2F211B] text-[#A23613] dark:text-[#F69F7D] flex items-center justify-center cursor-pointer"
+                className="flex items-center gap-3.5 min-w-0 flex-1 text-left cursor-pointer"
               >
-                <Plus className="w-4 h-4" />
+                <div
+                  className={`relative rounded-full p-[3px] shrink-0 ${
+                    myStatuses.length > 0
+                      ? 'bg-gradient-to-tr from-[#E55828] to-[#ECA026]'
+                      : 'bg-transparent'
+                  }`}
+                >
+                  <div className="rounded-full bg-white dark:bg-[#171D20] p-[2px]">
+                    <Avatar
+                      photoData={currentUser.photoData}
+                      name={cleanUsernameValue(currentUser.username) || 'Y'}
+                      size="md"
+                    />
+                  </div>
+                  {myStatuses.length === 0 && (
+                    <span className="absolute bottom-0 right-0 w-5 h-5 rounded-full solar-gradient text-white ring-2 ring-white dark:ring-[#171D20] flex items-center justify-center">
+                      <Plus className="w-3 h-3 stroke-[3]" />
+                    </span>
+                  )}
+                </div>
+
+                <div className="min-w-0">
+                  <div className="font-display font-bold text-sm sm:text-base">My status</div>
+                  <div className="text-xs text-[#5A6570] dark:text-[#9BA7AE] truncate">
+                    {myLatestStatus
+                      ? `${myStatuses.length} ${
+                          myStatuses.length === 1 ? 'update' : 'updates'
+                        } · ${totalMyViews} ${totalMyViews === 1 ? 'viewer' : 'viewers'} · ${formatRelativeTime(
+                          myLatestStatus.createdAt,
+                        )}`
+                      : 'Tap to add a status or pick a quick option below'}
+                  </div>
+                </div>
               </button>
+
+              {myLatestStatus && (
+                <button
+                  type="button"
+                  onClick={() => setPanelViewersStatusId(myLatestStatus.id)}
+                  className="px-3 py-2 rounded-xl bg-[#F7F6F2] dark:bg-[#101416] border border-[#E4DFD6] dark:border-[#263035] hover:border-[#E55828] text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors"
+                >
+                  <Eye className="w-3.5 h-3.5 text-[#E55828]" />
+                  <span>Viewed by {getStatusViewers(myLatestStatus).length}</span>
+                </button>
+              )}
             </div>
+
+            {/* 1-Tap Quick Create Strip */}
+            <div className="px-4 pb-3.5 pt-1 grid grid-cols-4 gap-2">
+              {(
+                [
+                  { id: 'text', label: 'Text', icon: TypeIcon },
+                  { id: 'image', label: 'Photo', icon: ImageIcon },
+                  { id: 'video', label: 'Video', icon: Film },
+                  { id: 'voice', label: 'Voice', icon: Mic },
+                ] as const
+              ).map((action) => {
+                const Icon = action.icon;
+                return (
+                  <button
+                    key={action.id}
+                    type="button"
+                    onClick={() => openQuickComposer(action.id)}
+                    className="py-2 px-2 rounded-2xl bg-[#F7F6F2] dark:bg-[#101416] hover:bg-[#FBE4DA]/60 dark:hover:bg-[#2F211B]/70 border border-[#E4DFD6] dark:border-[#263035] text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                  >
+                    <Icon className="w-3.5 h-3.5 text-[#E55828] shrink-0" />
+                    <span>{action.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Individual My Updates list with Viewers & Delete */}
+            {myStatuses.length > 0 && (
+              <div className="border-t border-[#EFECE5] dark:border-[#263035] divide-y divide-[#EFECE5] dark:divide-[#263035]">
+                {myStatuses.map((item, idx) => {
+                  const viewers = getStatusViewers(item);
+                  const previewLabel =
+                    item.text?.trim() ||
+                    (item.statusType === 'image'
+                      ? 'Photo status'
+                      : item.statusType === 'video'
+                        ? 'Video status'
+                        : 'Voice note status');
+
+                  return (
+                    <div
+                      key={item.id}
+                      className="px-4 py-3 flex items-center justify-between gap-3 hover:bg-[#F7F6F2]/70 dark:hover:bg-[#1E262A]/60 transition-colors"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => openGroupViewer(currentUser.userId, false, idx)}
+                        className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer"
+                      >
+                        <div
+                          className="w-11 h-11 rounded-2xl overflow-hidden shrink-0 flex items-center justify-center text-white border border-black/10"
+                          style={{
+                            backgroundColor:
+                              item.statusType === 'image' || item.statusType === 'video'
+                                ? '#101416'
+                                : item.bgColorHex || '#E55828',
+                          }}
+                        >
+                          {item.statusType === 'image' && item.mediaData ? (
+                            <img
+                              src={toImageSrc(item.mediaData)}
+                              alt="Status preview"
+                              className="w-full h-full object-cover"
+                            />
+                          ) : item.statusType === 'video' && item.mediaData ? (
+                            isLikelyVideoBase64(item.mediaData) ? (
+                              <Film className="w-5 h-5" />
+                            ) : (
+                              <img
+                                src={toImageSrc(item.mediaData)}
+                                alt="Video preview"
+                                className="w-full h-full object-cover"
+                              />
+                            )
+                          ) : item.statusType === 'voice' ? (
+                            <Mic className="w-5 h-5" />
+                          ) : (
+                            <span className="text-[11px] font-bold px-1.5 line-clamp-2 text-center leading-tight">
+                              {item.text.slice(0, 18)}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="min-w-0">
+                          <div className="text-sm font-semibold truncate">{previewLabel}</div>
+                          <div className="text-[11px] text-[#5A6570] dark:text-[#9BA7AE] flex items-center gap-1.5">
+                            <span className="capitalize">{item.statusType}</span>
+                            <span>·</span>
+                            <span>{formatRelativeTime(item.createdAt)}</span>
+                          </div>
+                        </div>
+                      </button>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setPanelViewersStatusId(item.id)}
+                          className="px-2.5 py-1.5 rounded-xl bg-[#F7F6F2] dark:bg-[#101416] border border-[#E4DFD6] dark:border-[#263035] hover:border-[#E55828] text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
+                          title="See who viewed this status"
+                        >
+                          {viewers.length > 0 && (
+                            <span className="flex -space-x-1.5">
+                              {viewers.slice(0, 3).map((v) => (
+                                <span
+                                  key={v.userId}
+                                  className="inline-block rounded-full ring-2 ring-white dark:ring-[#171D20]"
+                                >
+                                  <Avatar
+                                    photoData={v.photoData}
+                                    name={cleanUsernameValue(v.displayName) || 'Y'}
+                                    size="xs"
+                                  />
+                                </span>
+                              ))}
+                            </span>
+                          )}
+                          <Eye className="w-3.5 h-3.5 text-[#E55828]" />
+                          <span className="tabular-nums">{viewers.length}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteStatus(item.id)}
+                          disabled={deletingId === item.id}
+                          aria-label="Delete status"
+                          className="w-9 h-9 rounded-xl bg-[#F7F6F2] dark:bg-[#101416] hover:bg-red-50 dark:hover:bg-red-950/40 text-[#5A6570] hover:text-red-600 flex items-center justify-center cursor-pointer transition-colors"
+                        >
+                          {deletingId === item.id ? (
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                          ) : (
+                            <Trash2 className="w-4 h-4" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {linkedUserIds.length <= 1 && (
+              <div className="px-4 py-2.5 bg-[#F7F6F2]/80 dark:bg-[#101416]/70 border-t border-[#EFECE5] dark:border-[#263035] flex items-center justify-between gap-3 text-xs text-[#5A6570] dark:text-[#9BA7AE]">
+                <span>Link with people in Discover so they can view your status updates.</span>
+                {onGoToDiscover && (
+                  <button
+                    type="button"
+                    onClick={onGoToDiscover}
+                    className="font-bold text-[#E55828] flex items-center gap-1 shrink-0 cursor-pointer hover:underline"
+                  >
+                    <Compass className="w-3.5 h-3.5" />
+                    <span>Discover</span>
+                  </button>
+                )}
+              </div>
+            )}
           </section>
 
           {/* Recent Updates */}
@@ -766,18 +1106,110 @@ export const StatusView: React.FC<StatusViewProps> = ({
           )}
 
           {recentGroups.length === 0 && viewedGroups.length === 0 && myStatuses.length === 0 && (
-            <div className="bg-white dark:bg-[#171D20] border border-[#E4DFD6] dark:border-[#263035] rounded-3xl p-10 text-center space-y-3">
+            <div className="bg-white dark:bg-[#171D20] border border-[#E4DFD6] dark:border-[#263035] rounded-3xl p-8 text-center space-y-3">
               <div className="w-12 h-12 rounded-2xl bg-[#FBE4DA]/80 dark:bg-[#2F211B] text-[#E55828] flex items-center justify-center mx-auto">
                 <Radio className="w-6 h-6" />
               </div>
               <h2 className="font-display text-lg font-bold">No status updates yet</h2>
               <p className="text-sm text-[#5A6570] dark:text-[#9BA7AE] max-w-md mx-auto">
-                Post a photo, video clip, voice note, or thought. Your linked contacts see it for 24 hours.
+                Share a quick photo, short video, voice note, or thought. Linked contacts see it for 24 hours, and you can always check who viewed it.
               </p>
             </div>
           )}
         </div>
       </div>
+
+      {/* Viewers Modal from Main Status Panel */}
+      {panelViewersStatus && (
+        <div
+          onClick={() => setPanelViewersStatusId(null)}
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-md bg-white dark:bg-[#171D20] border border-[#E4DFD6] dark:border-[#263035] rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl space-y-4 max-h-[80vh] flex flex-col"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="w-8 h-8 rounded-xl bg-[#FBE4DA] dark:bg-[#2F211B] text-[#E55828] flex items-center justify-center">
+                  <Eye className="w-4 h-4" />
+                </span>
+                <div>
+                  <h3 className="font-display font-bold text-base">
+                    Viewed by {panelViewersList.length}
+                  </h3>
+                  <p className="text-[11px] text-[#5A6570] dark:text-[#9BA7AE] truncate max-w-[230px]">
+                    {panelViewersStatus.text?.trim() || `${panelViewersStatus.statusType} status`} ·{' '}
+                    {formatRelativeTime(panelViewersStatus.createdAt)}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPanelViewersStatusId(null)}
+                aria-label="Close viewers list"
+                className="w-9 h-9 rounded-xl hover:bg-[#F7F6F2] dark:hover:bg-[#1E262A] flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-[#EFECE5] dark:divide-[#263035]">
+              {panelViewersList.length === 0 ? (
+                <div className="py-10 text-center space-y-2">
+                  <Eye className="w-7 h-7 text-[#9BA7AE] mx-auto" />
+                  <p className="text-sm font-semibold">No views yet</p>
+                  <p className="text-xs text-[#5A6570] dark:text-[#9BA7AE] max-w-xs mx-auto">
+                    When any of your linked contacts opens this status, their name and view time appear here.
+                  </p>
+                </div>
+              ) : (
+                panelViewersList.map((viewer) => (
+                  <div
+                    key={viewer.userId}
+                    className="py-3 flex items-center justify-between gap-3"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <Avatar
+                        photoData={viewer.photoData}
+                        name={cleanUsernameValue(viewer.displayName) || 'Y'}
+                        size="sm"
+                      />
+                      <div className="min-w-0">
+                        <div className="text-sm font-bold truncate">{viewer.displayName}</div>
+                        <div className="text-xs text-[#5A6570] dark:text-[#9BA7AE] truncate">
+                          {viewer.viewedAtMs > 0
+                            ? `Viewed ${formatRelativeTime(viewer.viewedAtMs)}`
+                            : 'Viewed your status'}
+                          {viewer.displayName !== viewer.usernameHandle
+                            ? ` · ${viewer.usernameHandle}`
+                            : ''}
+                        </div>
+                      </div>
+                    </div>
+
+                    {onOpenChat && (
+                      <button
+                        type="button"
+                        onClick={() => handleMessageViewer(viewer)}
+                        disabled={openingViewerChatUid === viewer.userId}
+                        className="px-3 py-1.5 rounded-xl bg-[#F7F6F2] dark:bg-[#101416] border border-[#E4DFD6] dark:border-[#263035] hover:border-[#E55828] text-xs font-semibold flex items-center gap-1 cursor-pointer shrink-0"
+                      >
+                        {openingViewerChatUid === viewer.userId ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <MessageCircle className="w-3.5 h-3.5 text-[#E55828]" />
+                        )}
+                        <span>Chat</span>
+                      </button>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Composer Modal */}
       {composerOpen && (
@@ -1101,7 +1533,10 @@ export const StatusView: React.FC<StatusViewProps> = ({
       {/* WhatsApp-style Full-Screen Status Viewer */}
       {activeGroup && activeItem && (
         <div
-          onClick={() => setViewerGroupUid(null)}
+          onClick={() => {
+            setStoryViewersOpen(false);
+            setViewerGroupUid(null);
+          }}
           className="fixed inset-0 z-50 bg-black/92 flex items-center justify-center p-2 sm:p-4"
         >
           <div
@@ -1123,9 +1558,16 @@ export const StatusView: React.FC<StatusViewProps> = ({
                     idx === viewerIndex &&
                     (item.statusType === 'text' || item.statusType === 'image');
                   return (
-                    <div
+                    <button
                       key={item.id}
-                      className="flex-1 h-1 rounded-full bg-white/30 overflow-hidden"
+                      type="button"
+                      aria-label={`Jump to status ${idx + 1}`}
+                      onClick={() => {
+                        setViewerIndex(idx);
+                        setProgressPct(0);
+                        setStoryViewersOpen(false);
+                      }}
+                      className="flex-1 h-1.5 rounded-full bg-white/30 overflow-hidden cursor-pointer"
                     >
                       <div
                         className="h-full bg-white transition-[width] duration-75"
@@ -1133,7 +1575,7 @@ export const StatusView: React.FC<StatusViewProps> = ({
                           width: `${isActiveTimed ? progressPct : widthPct}%`,
                         }}
                       />
-                    </div>
+                    </button>
                   );
                 })}
               </div>
@@ -1156,12 +1598,32 @@ export const StatusView: React.FC<StatusViewProps> = ({
                 </div>
 
                 <div className="flex items-center gap-1.5 shrink-0">
+                  {(activeItem.statusType === 'text' || activeItem.statusType === 'image') && (
+                    <button
+                      type="button"
+                      onClick={() => setIsPaused((p) => !p)}
+                      aria-label={isPaused ? 'Resume status' : 'Pause status'}
+                      className="w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer"
+                    >
+                      {isPaused ? (
+                        <Play className="w-4 h-4 fill-current" />
+                      ) : (
+                        <Pause className="w-4 h-4" />
+                      )}
+                    </button>
+                  )}
+
                   {activeItem.userId === currentUser.userId && (
                     <>
-                      <span className="px-2.5 py-1 rounded-full bg-white/15 text-[11px] font-mono tabular-nums flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setStoryViewersOpen((v) => !v)}
+                        aria-label="Show status viewers"
+                        className="px-2.5 h-9 rounded-full bg-white/15 hover:bg-white/25 text-[11px] font-mono tabular-nums flex items-center gap-1 cursor-pointer"
+                      >
                         <Eye className="w-3.5 h-3.5" />
-                        {activeItem.viewedBy?.length || 0}
-                      </span>
+                        <span>{activeItemViewers.length}</span>
+                      </button>
                       <button
                         type="button"
                         onClick={() => handleDeleteStatus(activeItem.id)}
@@ -1179,9 +1641,12 @@ export const StatusView: React.FC<StatusViewProps> = ({
                   )}
                   <button
                     type="button"
-                    onClick={() => setViewerGroupUid(null)}
+                    onClick={() => {
+                      setStoryViewersOpen(false);
+                      setViewerGroupUid(null);
+                    }}
                     aria-label="Close"
-                    className="w-9 h-9 rounded-full bg-white/15 flex items-center justify-center cursor-pointer"
+                    className="w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer"
                   >
                     <X className="w-4 h-4" />
                   </button>
@@ -1243,7 +1708,10 @@ export const StatusView: React.FC<StatusViewProps> = ({
                     <Mic className="w-6 h-6" />
                   </div>
                   <div className="text-xs font-semibold">
-                    Voice Status {activeItem.mediaDurationMs ? `· ${formatDurationMs(activeItem.mediaDurationMs)}` : ''}
+                    Voice Status{' '}
+                    {activeItem.mediaDurationMs
+                      ? `· ${formatDurationMs(activeItem.mediaDurationMs)}`
+                      : ''}
                   </div>
                   <audio
                     controls
@@ -1262,13 +1730,28 @@ export const StatusView: React.FC<StatusViewProps> = ({
               )}
             </div>
 
-            {/* Caption + WhatsApp-style Reply Bar */}
+            {/* Caption + WhatsApp-style Reply Bar or "Viewed by" Button */}
             <div className="p-4 bg-gradient-to-t from-black/80 to-transparent text-white space-y-3 z-20">
               {activeItem.statusType !== 'text' && activeItem.text && (
                 <p className="text-sm text-center text-white/95">{activeItem.text}</p>
               )}
 
-              {activeItem.userId !== currentUser.userId && (
+              {activeItem.userId === currentUser.userId ? (
+                <div className="flex justify-center">
+                  <button
+                    type="button"
+                    onClick={() => setStoryViewersOpen(true)}
+                    className="px-4 py-2 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-md border border-white/20 text-xs font-bold flex items-center gap-2 cursor-pointer"
+                  >
+                    <ChevronUp className="w-4 h-4" />
+                    <Eye className="w-3.5 h-3.5" />
+                    <span>
+                      Viewed by {activeItemViewers.length}{' '}
+                      {activeItemViewers.length === 1 ? 'person' : 'people'}
+                    </span>
+                  </button>
+                </div>
+              ) : (
                 <form onSubmit={handleReplyToStatus} className="flex items-center gap-2">
                   <input
                     type="text"
@@ -1292,6 +1775,86 @@ export const StatusView: React.FC<StatusViewProps> = ({
                 </form>
               )}
             </div>
+
+            {/* WhatsApp-style Slide-Up Viewers Sheet inside Story Viewer */}
+            {storyViewersOpen && activeItem.userId === currentUser.userId && (
+              <div
+                onClick={() => setStoryViewersOpen(false)}
+                className="absolute inset-0 z-30 bg-black/55 flex flex-col justify-end"
+              >
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="bg-white dark:bg-[#171D20] text-[#182026] dark:text-[#EBF0F2] rounded-t-3xl p-4 max-h-[65%] flex flex-col shadow-2xl border-t border-[#E4DFD6] dark:border-[#263035]"
+                >
+                  <div className="w-10 h-1 rounded-full bg-[#D5CEC2] dark:bg-[#334155] mx-auto mb-3" />
+                  <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-[#EFECE5] dark:border-[#263035]">
+                    <div className="flex items-center gap-2">
+                      <Eye className="w-4 h-4 text-[#E55828]" />
+                      <span className="font-display font-bold text-sm">
+                        Viewed by {activeItemViewers.length}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setStoryViewersOpen(false)}
+                      aria-label="Close viewers sheet"
+                      className="w-8 h-8 rounded-xl hover:bg-[#F7F6F2] dark:hover:bg-[#1E262A] flex items-center justify-center cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-[#EFECE5] dark:divide-[#263035] mt-1">
+                    {activeItemViewers.length === 0 ? (
+                      <div className="py-8 text-center text-xs text-[#5A6570] dark:text-[#9BA7AE]">
+                        No views yet. When your linked contacts watch this update, they appear here.
+                      </div>
+                    ) : (
+                      activeItemViewers.map((viewer) => (
+                        <div
+                          key={viewer.userId}
+                          className="py-2.5 flex items-center justify-between gap-3"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <Avatar
+                              photoData={viewer.photoData}
+                              name={cleanUsernameValue(viewer.displayName) || 'Y'}
+                              size="sm"
+                            />
+                            <div className="min-w-0">
+                              <div className="text-sm font-bold truncate">
+                                {viewer.displayName}
+                              </div>
+                              <div className="text-[11px] text-[#5A6570] dark:text-[#9BA7AE] truncate">
+                                {viewer.viewedAtMs > 0
+                                  ? `Viewed ${formatRelativeTime(viewer.viewedAtMs)}`
+                                  : 'Viewed'}
+                              </div>
+                            </div>
+                          </div>
+
+                          {onOpenChat && (
+                            <button
+                              type="button"
+                              onClick={() => handleMessageViewer(viewer)}
+                              disabled={openingViewerChatUid === viewer.userId}
+                              className="px-2.5 py-1.5 rounded-xl bg-[#F7F6F2] dark:bg-[#101416] border border-[#E4DFD6] dark:border-[#263035] text-xs font-semibold flex items-center gap-1 cursor-pointer shrink-0"
+                            >
+                              {openingViewerChatUid === viewer.userId ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <MessageCircle className="w-3.5 h-3.5 text-[#E55828]" />
+                              )}
+                              <span>Chat</span>
+                            </button>
+                          )}
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

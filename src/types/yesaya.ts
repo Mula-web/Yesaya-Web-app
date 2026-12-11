@@ -62,6 +62,7 @@ export interface UserProfile {
   longitude?: number;
   locationName: string;
   searchRadiusKm: number;
+  showOnlineStatus?: boolean;
   createdAt?: FirestoreTimestampLike;
   updatedAt?: FirestoreTimestampLike;
 }
@@ -147,6 +148,7 @@ export interface StatusItem {
   authorPhotoData?: string;
   viewerUids: string[];
   viewedBy: string[];
+  viewedAtBy?: Record<string, number>;
   statusType: StatusType;
   text: string;
   bgColorHex: string;

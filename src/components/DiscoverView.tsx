@@ -5,13 +5,9 @@ import {
   doc,
   getDoc,
   increment,
-  limit,
-  onSnapshot,
-  query,
   serverTimestamp,
   setDoc,
   updateDoc,
-  where,
   writeBatch,
 } from 'firebase/firestore';
 import {
@@ -45,6 +41,7 @@ import {
 } from '../lib/geo';
 import { cleanUsernameValue, toUsernameLabel } from '../lib/identity';
 import { formatPresenceStatus } from '../lib/presence';
+import { notifyServerEventCreated } from '../lib/pwa';
 import type { SavedLinkNamesMap } from '../lib/savedLinks';
 import {
   MAX_INTERESTS,
@@ -62,8 +59,12 @@ import {
 import { Avatar } from './Avatar';
 import { YesayaWordmark } from './YesayaLogo';
 
+export type DiscoverMode = 'people' | 'activities' | 'setup';
+
 interface DiscoverViewProps {
   currentUser: UserProfile;
+  discoverableUsers: UserProfile[];
+  loadingUsers: boolean;
   presenceMap?: Record<string, UserPresence>;
   viewerShowOnlineStatus?: boolean;
   linkRequests: LinkRequest[];
@@ -74,15 +75,15 @@ interface DiscoverViewProps {
   onRunSemanticMatch: (users: UserProfile[], listings: DiscoverListing[]) => void;
   onAddProfileInterest: (interest: string) => Promise<void>;
   initialSearch?: string;
+  initialMode?: DiscoverMode;
   onOpenChat: (chatId: string) => void;
   onProfileLocationUpdated?: (lat: number, lng: number) => void;
 }
 
-type DiscoverMode = 'people' | 'activities' | 'setup';
 type PeopleSubTab = 'explore' | 'requests' | 'linked';
 type ListingKindFilter = 'all' | 'activity' | 'opportunity';
 
-const RADIUS_PRESETS = [5, 10, 25, 50];
+const RADIUS_PRESETS = [5, 10, 25];
 
 const SUBTYPE_OPTIONS: {
   value: ListingSubtype;
@@ -124,6 +125,8 @@ const SUBTYPE_OPTIONS: {
 
 export const DiscoverView: React.FC<DiscoverViewProps> = ({
   currentUser,
+  discoverableUsers,
+  loadingUsers,
   presenceMap = {},
   viewerShowOnlineStatus = true,
   linkRequests,
@@ -134,15 +137,14 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
   onRunSemanticMatch,
   onAddProfileInterest,
   initialSearch = '',
+  initialMode,
   onOpenChat,
   onProfileLocationUpdated,
 }) => {
-  const [discoverMode, setDiscoverMode] = useState<DiscoverMode>('people');
+  const [discoverMode, setDiscoverMode] = useState<DiscoverMode>(initialMode || 'people');
   const [peopleSubTab, setPeopleSubTab] = useState<PeopleSubTab>('explore');
   const [listingKindFilter, setListingKindFilter] = useState<ListingKindFilter>('all');
 
-  const [discoverableUsers, setDiscoverableUsers] = useState<UserProfile[]>([]);
-  const [loadingUsers, setLoadingUsers] = useState(true);
   const [searchQuery, setSearchQuery] = useState(initialSearch);
   const [radiusKm, setRadiusKm] = useState<number>(currentUser.searchRadiusKm || 10);
   const [anywhere, setAnywhere] = useState<boolean>(
@@ -199,33 +201,10 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
   }, [initialSearch]);
 
   useEffect(() => {
-    setLoadingUsers(true);
-    const q = query(
-      collection(db, 'users'),
-      where('discoverable', '==', true),
-      limit(250),
-    );
-    const unsubscribe = onSnapshot(
-      q,
-      (snapshot) => {
-        const list: UserProfile[] = [];
-        snapshot.forEach((docSnap) => {
-          const data = docSnap.data() as UserProfile;
-          if (data.userId && data.userId !== currentUser.userId) {
-            list.push(data);
-          }
-        });
-        setDiscoverableUsers(list);
-        setLoadingUsers(false);
-      },
-      (err) => {
-        setLoadingUsers(false);
-        handleFirestoreError(err, OperationType.LIST, 'users', { rethrow: false });
-        setFeedbackError('Unable to load discoverable people right now.');
-      },
-    );
-    return unsubscribe;
-  }, [currentUser.userId]);
+    if (initialMode) {
+      setDiscoverMode(initialMode);
+    }
+  }, [initialMode]);
 
   // Trigger AI matching when discoverable users or listings change
   useEffect(() => {
@@ -859,6 +838,19 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
       if (typeof currentUser.longitude === 'number') payload.longitude = currentUser.longitude;
 
       await setDoc(doc(db, 'discoverListings', listingId), payload);
+      if (setupVisibility !== 'links') {
+        void notifyServerEventCreated({
+          id: listingId,
+          title: payload.title as string,
+          kind: setupKind,
+          category: payload.category as string,
+          creatorId: currentUser.userId,
+          creatorUsername: currentUser.username,
+          areaName: payload.areaName as string,
+          tags,
+          lookingFor: payload.lookingFor as string,
+        });
+      }
       setSetupTitle('');
       setSetupLookingFor('');
       setSetupDescription('');
@@ -1097,7 +1089,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
               </div>
 
               {!anywhere && (
-                <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                <div className="flex flex-col sm:flex-row sm:items-center gap-2 pt-1">
                   {typeof currentUser.latitude !== 'number' ? (
                     <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#5A6570] dark:text-[#9BA7AE]">
                       <span>Location needed for distance filter:</span>
@@ -1117,7 +1109,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                     </div>
                   ) : (
                     <>
-                      <div className="flex items-center gap-2 flex-1 min-w-[150px] max-w-xs">
+                      <div className="flex items-center gap-2.5 flex-1 min-w-0">
                         <MapPin className="w-3.5 h-3.5 text-[#E55828] shrink-0" />
                         <input
                           type="range"
@@ -1125,19 +1117,20 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                           max={100}
                           value={radiusKm}
                           onChange={(e) => setRadiusKm(Number(e.target.value))}
-                          className="flex-1 h-1.5 accent-[#E55828] cursor-pointer"
+                          aria-label="Distance radius in kilometers"
+                          className="flex-1 min-w-[120px] h-1.5 accent-[#E55828] cursor-pointer"
                         />
-                        <span className="text-[11px] font-mono tabular-nums font-bold text-[#E55828] w-11 text-right">
+                        <span className="text-[11px] font-mono tabular-nums font-bold text-[#E55828] w-12 text-right shrink-0">
                           {radiusKm} km
                         </span>
                       </div>
-                      <div className="flex items-center gap-1 flex-wrap">
+                      <div className="flex items-center gap-1.5 shrink-0">
                         {RADIUS_PRESETS.map((preset) => (
                           <button
                             key={preset}
                             type="button"
                             onClick={() => setRadiusKm(preset)}
-                            className={`px-2 py-0.5 rounded-lg text-[10px] font-mono tabular-nums font-semibold cursor-pointer ${
+                            className={`px-2.5 py-1 rounded-lg text-[10.5px] font-mono tabular-nums font-semibold cursor-pointer whitespace-nowrap ${
                               radiusKm === preset
                                 ? 'bg-[#FCE3D7] text-[#A83814] dark:bg-[#3A2117] dark:text-[#F4A184]'
                                 : 'bg-[#F7F6F2] dark:bg-[#101416] border border-[#E4DFD6] dark:border-[#263035] text-[#5A6570] dark:text-[#9BA7AE]'
@@ -1262,8 +1255,9 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                         rel?.status === 'pending' && rel.toUserId === currentUser.userId;
                       const presence = formatPresenceStatus(
                         presenceMap[u.userId],
-                        undefined,
+                        u.updatedAt || u.createdAt,
                         viewerShowOnlineStatus,
+                        u.showOnlineStatus !== false,
                       );
                       const savedName = savedLinkNames[u.userId];
 
@@ -1533,10 +1527,12 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                     );
                     const savedName = savedLinkNames[otherUid];
                     const otherPhoto = isSender ? req.toPhotoData : req.fromPhotoData;
+                    const targetProfile = discoverableUsers.find((u) => u.userId === otherUid);
                     const presence = formatPresenceStatus(
                       presenceMap[otherUid],
-                      undefined,
+                      targetProfile?.updatedAt || req.updatedAt || req.createdAt,
                       viewerShowOnlineStatus,
+                      targetProfile ? targetProfile.showOnlineStatus !== false : true,
                     );
 
                     return (
@@ -1654,10 +1650,12 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                       const isLinked = rel?.status === 'accepted';
                       const isPendingOutgoing =
                         rel?.status === 'pending' && rel.fromUserId === currentUser.userId;
+                      const creatorProfile = discoverableUsers.find((u) => u.userId === listing.creatorId);
                       const presence = formatPresenceStatus(
                         presenceMap[listing.creatorId],
-                        undefined,
+                        creatorProfile?.updatedAt || listing.updatedAt || listing.createdAt,
                         viewerShowOnlineStatus,
+                        creatorProfile ? creatorProfile.showOnlineStatus !== false : true,
                       );
 
                       return (
@@ -2415,8 +2413,9 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
           rel?.status === 'pending' && rel.toUserId === currentUser.userId;
         const presence = formatPresenceStatus(
           presenceMap[u.userId],
-          undefined,
+          u.updatedAt || u.createdAt,
           viewerShowOnlineStatus,
+          u.showOnlineStatus !== false,
         );
         const savedName = savedLinkNames[u.userId];
 

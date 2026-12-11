@@ -3,6 +3,7 @@ import { signInWithPopup } from 'firebase/auth';
 import {
   ArrowRight,
   Compass,
+  Download,
   Lock,
   MessageCircle,
   Moon,
@@ -17,12 +18,18 @@ interface AuthGateProps {
   darkMode: boolean;
   onToggleDarkMode: () => void;
   invitedHandle?: string | null;
+  deviceLabel?: string;
+  isAppInstalled?: boolean;
+  onInstallAppClick?: () => void;
 }
 
 export const AuthGate: React.FC<AuthGateProps> = ({
   darkMode,
   onToggleDarkMode,
   invitedHandle,
+  deviceLabel,
+  isAppInstalled = false,
+  onInstallAppClick,
 }) => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -58,18 +65,30 @@ export const AuthGate: React.FC<AuthGateProps> = ({
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={onToggleDarkMode}
-          aria-label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
-          className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-white dark:bg-[#171D20] border border-[#E4DFD6] dark:border-[#263035] hover:border-[#E55828] transition-colors cursor-pointer"
-        >
-          {darkMode ? (
-            <Sun className="w-4 h-4 text-[#EEA83A]" />
-          ) : (
-            <Moon className="w-4 h-4 text-[#182026]" />
+        <div className="flex items-center gap-2">
+          {!isAppInstalled && onInstallAppClick && (
+            <button
+              type="button"
+              onClick={onInstallAppClick}
+              className="min-h-[40px] px-3 py-2 rounded-xl bg-white dark:bg-[#171D20] border border-[#E4DFD6] dark:border-[#263035] hover:border-[#E55828] text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5 text-[#E55828]" />
+              <span>Add to {deviceLabel || 'Device'}</span>
+            </button>
           )}
-        </button>
+          <button
+            type="button"
+            onClick={onToggleDarkMode}
+            aria-label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
+            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-white dark:bg-[#171D20] border border-[#E4DFD6] dark:border-[#263035] hover:border-[#E55828] transition-colors cursor-pointer"
+          >
+            {darkMode ? (
+              <Sun className="w-4 h-4 text-[#EEA83A]" />
+            ) : (
+              <Moon className="w-4 h-4 text-[#182026]" />
+            )}
+          </button>
+        </div>
       </header>
 
       <main className="flex-1 w-full max-w-5xl mx-auto px-5 sm:px-8 py-8 flex flex-col items-center justify-center">

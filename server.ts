@@ -4,6 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import * as webpush from 'web-push';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -13,6 +14,223 @@ const distDir = path.resolve(__dirname, 'dist');
 const distIndex = path.join(distDir, 'index.html');
 const serveStaticDist =
   process.env.NODE_ENV === 'production' && fs.existsSync(distIndex);
+
+const VAPID_FILE = path.resolve(__dirname, '.yesaya-vapid.json');
+const PUSH_STORE_FILE = path.resolve(__dirname, '.yesaya-push-store.json');
+
+interface StoredSubscription {
+  endpoint: string;
+  subscription: webpush.PushSubscription;
+  userId: string;
+  username: string;
+  interests: string[];
+  locationName?: string;
+  notifiedIds: string[];
+  lastBackgroundPushAt: number;
+  updatedAt: number;
+}
+
+interface CatalogListing {
+  id: string;
+  title: string;
+  kind: 'activity' | 'opportunity';
+  category: string;
+  creatorId: string;
+  creatorUsername: string;
+  areaName: string;
+  tags: string[];
+  lookingFor?: string;
+  updatedAt: number;
+}
+
+interface CatalogPerson {
+  userId: string;
+  username: string;
+  interests: string[];
+  locationName?: string;
+  updatedAt: number;
+}
+
+interface PushStoreState {
+  subscriptions: Record<string, StoredSubscription>;
+  listings: Record<string, CatalogListing>;
+  people: Record<string, CatalogPerson>;
+}
+
+function loadOrCreateVapidKeys(): { publicKey: string; privateKey: string } {
+  if (process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY) {
+    return {
+      publicKey: process.env.VAPID_PUBLIC_KEY,
+      privateKey: process.env.VAPID_PRIVATE_KEY,
+    };
+  }
+  try {
+    if (fs.existsSync(VAPID_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(VAPID_FILE, 'utf8')) as {
+        publicKey?: string;
+        privateKey?: string;
+      };
+      if (parsed.publicKey && parsed.privateKey) {
+        return { publicKey: parsed.publicKey, privateKey: parsed.privateKey };
+      }
+    }
+  } catch {
+    // Regenerate cleanly if unreadable
+  }
+  const generated = webpush.generateVAPIDKeys();
+  try {
+    fs.writeFileSync(VAPID_FILE, JSON.stringify(generated, null, 2));
+  } catch {
+    // Ignore read-only filesystem
+  }
+  return generated;
+}
+
+const vapidKeys = loadOrCreateVapidKeys();
+webpush.setVapidDetails(
+  'mailto:support@yesaya.app',
+  vapidKeys.publicKey,
+  vapidKeys.privateKey,
+);
+
+function loadPushStore(): PushStoreState {
+  try {
+    if (fs.existsSync(PUSH_STORE_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(PUSH_STORE_FILE, 'utf8')) as Partial<PushStoreState>;
+      return {
+        subscriptions: parsed.subscriptions || {},
+        listings: parsed.listings || {},
+        people: parsed.people || {},
+      };
+    }
+  } catch {
+    // Ignore corrupt cache
+  }
+  return { subscriptions: {}, listings: {}, people: {} };
+}
+
+const pushStore: PushStoreState = loadPushStore();
+
+function savePushStore() {
+  try {
+    fs.writeFileSync(PUSH_STORE_FILE, JSON.stringify(pushStore));
+  } catch {
+    // Ignore read-only filesystem
+  }
+}
+
+function findInterestOverlap(a: string[], b: string[]): string[] {
+  const bMap = new Map<string, string>();
+  for (const item of b) {
+    const clean = item.trim().toLowerCase();
+    if (clean) bMap.set(clean, item.trim());
+  }
+  const shared: string[] = [];
+  for (const item of a) {
+    const clean = item.trim().toLowerCase();
+    if (!clean) continue;
+    if (bMap.has(clean)) {
+      shared.push(item.trim());
+      continue;
+    }
+    for (const [bKey, bOrig] of bMap.entries()) {
+      if (clean.length >= 4 && bKey.length >= 4 && (clean.includes(bKey) || bKey.includes(clean))) {
+        shared.push(bOrig);
+        break;
+      }
+    }
+  }
+  return Array.from(new Set(shared));
+}
+
+interface SuggestionItem {
+  id: string;
+  title: string;
+  body: string;
+  tag: string;
+  url: string;
+}
+
+function buildSuggestionsForUser(
+  userId: string,
+  userInterests: string[],
+  alreadyNotified: Set<string>,
+): SuggestionItem[] {
+  const suggestions: SuggestionItem[] = [];
+  const cleanInterests = userInterests.filter((i) => i.trim().length > 0);
+  if (cleanInterests.length === 0) return suggestions;
+
+  // 1. Matching events / activities / opportunities
+  const listings = Object.values(pushStore.listings).sort((a, b) => b.updatedAt - a.updatedAt);
+  for (const l of listings) {
+    if (l.creatorId === userId) continue;
+    const notifKey = `listing:${l.id}`;
+    if (alreadyNotified.has(notifKey)) continue;
+    const haystack = [
+      ...l.tags,
+      ...(l.title ? l.title.split(/\s+/) : []),
+      ...(l.lookingFor ? l.lookingFor.split(/\s+/) : []),
+    ];
+    const shared = findInterestOverlap(cleanInterests, haystack);
+    if (shared.length > 0) {
+      const kindLabel = l.kind === 'opportunity' ? 'opportunity' : 'event';
+      suggestions.push({
+        id: notifKey,
+        title: `Join ${kindLabel} on yesaya: ${l.title}`,
+        body: `Matches ${shared.slice(0, 2).join(' & ')} (${l.areaName || 'Nearby'}) · Tap to join`,
+        tag: `yesaya-event-${l.id}`,
+        url: '/?tab=discover&mode=activities',
+      });
+    }
+  }
+
+  // 2. People with the same interests
+  const people = Object.values(pushStore.people).sort((a, b) => b.updatedAt - a.updatedAt);
+  for (const p of people) {
+    if (p.userId === userId) continue;
+    const notifKey = `person:${p.userId}`;
+    if (alreadyNotified.has(notifKey)) continue;
+    const shared = findInterestOverlap(cleanInterests, p.interests || []);
+    if (shared.length > 0) {
+      const handle = p.username.startsWith('@') ? p.username : `@${p.username}`;
+      suggestions.push({
+        id: notifKey,
+        title: `Connect with ${handle} on yesaya`,
+        body: `Shares your interest in ${shared.slice(0, 2).join(' & ')}${p.locationName ? ` · ${p.locationName}` : ''} · Tap to link`,
+        tag: `yesaya-person-${p.userId}`,
+        url: '/?tab=discover&mode=people',
+      });
+    }
+  }
+
+  return suggestions;
+}
+
+async function sendWebPushToSub(sub: StoredSubscription, payload: SuggestionItem): Promise<boolean> {
+  try {
+    await webpush.sendNotification(
+      sub.subscription,
+      JSON.stringify({
+        title: payload.title,
+        body: payload.body,
+        tag: payload.tag,
+        url: payload.url,
+      }),
+      { TTL: 60 * 60 * 12 },
+    );
+    return true;
+  } catch (err: unknown) {
+    const statusCode =
+      typeof err === 'object' && err !== null && 'statusCode' in err
+        ? (err as { statusCode?: number }).statusCode
+        : undefined;
+    if (statusCode === 404 || statusCode === 410) {
+      delete pushStore.subscriptions[sub.endpoint];
+      savePushStore();
+    }
+    return false;
+  }
+}
 
 const ai = new GoogleGenAI({
   apiKey: process.env.GEMINI_API_KEY,
@@ -72,12 +290,268 @@ function buildSkumoSystemInstruction(ctx?: SkumoUserContext): string {
   return parts.join('\n');
 }
 
+const DEV_MANIFEST = {
+  id: '/',
+  name: "yesaya — Let's Link.",
+  short_name: 'yesaya',
+  description:
+    'Discover people with shared interests, join or host local activities and opportunities, and enjoy private end-to-end encrypted chats and calls.',
+  start_url: '/',
+  scope: '/',
+  display: 'standalone',
+  orientation: 'any',
+  background_color: '#F7F6F2',
+  theme_color: '#E55828',
+  categories: ['social', 'communication', 'lifestyle'],
+  icons: [
+    {
+      src: '/pwa-192x192.png',
+      sizes: '192x192',
+      type: 'image/png',
+      purpose: 'any',
+    },
+    {
+      src: '/pwa-512x512.png',
+      sizes: '512x512',
+      type: 'image/png',
+      purpose: 'any',
+    },
+    {
+      src: '/pwa-maskable-512x512.png',
+      sizes: '512x512',
+      type: 'image/png',
+      purpose: 'maskable',
+    },
+  ],
+};
+
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '2mb' }));
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
+  });
+
+  // Web Push & Background Suggestion Endpoints
+  app.get('/api/push/vapid-public-key', (_req, res) => {
+    res.json({ publicKey: vapidKeys.publicKey });
+  });
+
+  app.post('/api/push/subscribe', (req, res) => {
+    const { subscription, userId, username, interests, locationName } = req.body as {
+      subscription?: webpush.PushSubscription;
+      userId?: string;
+      username?: string;
+      interests?: string[];
+      locationName?: string;
+    };
+    if (!subscription?.endpoint || !userId) {
+      res.status(400).json({ error: 'Missing push subscription or userId.' });
+      return;
+    }
+
+    const existing = pushStore.subscriptions[subscription.endpoint];
+    pushStore.subscriptions[subscription.endpoint] = {
+      endpoint: subscription.endpoint,
+      subscription,
+      userId,
+      username: username || existing?.username || 'yesaya_user',
+      interests: Array.isArray(interests) ? interests.slice(0, 20) : existing?.interests || [],
+      locationName: locationName || existing?.locationName,
+      notifiedIds: existing?.notifiedIds || [],
+      lastBackgroundPushAt: existing?.lastBackgroundPushAt || 0,
+      updatedAt: Date.now(),
+    };
+    savePushStore();
+    res.json({ ok: true });
+  });
+
+  app.post('/api/push/unsubscribe', (req, res) => {
+    const { endpoint } = req.body as { endpoint?: string };
+    if (endpoint && pushStore.subscriptions[endpoint]) {
+      delete pushStore.subscriptions[endpoint];
+      savePushStore();
+    }
+    res.json({ ok: true });
+  });
+
+  app.post('/api/push/sync-catalog', (req, res) => {
+    const { listings, people } = req.body as {
+      listings?: CatalogListing[];
+      people?: CatalogPerson[];
+    };
+    const now = Date.now();
+    if (Array.isArray(listings)) {
+      for (const l of listings.slice(0, 120)) {
+        if (!l?.id || !l.title) continue;
+        pushStore.listings[l.id] = {
+          id: l.id,
+          title: l.title.slice(0, 120),
+          kind: l.kind === 'opportunity' ? 'opportunity' : 'activity',
+          category: (l.category || 'Activity').slice(0, 60),
+          creatorId: l.creatorId || '',
+          creatorUsername: l.creatorUsername || 'yesaya_user',
+          areaName: l.areaName || 'Nearby',
+          tags: Array.isArray(l.tags) ? l.tags.slice(0, 15) : [],
+          lookingFor: l.lookingFor ? l.lookingFor.slice(0, 140) : '',
+          updatedAt: now,
+        };
+      }
+    }
+    if (Array.isArray(people)) {
+      for (const p of people.slice(0, 200)) {
+        if (!p?.userId || !p.username) continue;
+        pushStore.people[p.userId] = {
+          userId: p.userId,
+          username: p.username.slice(0, 40),
+          interests: Array.isArray(p.interests) ? p.interests.slice(0, 20) : [],
+          locationName: p.locationName?.slice(0, 80),
+          updatedAt: now,
+        };
+      }
+    }
+    savePushStore();
+    res.json({ ok: true });
+  });
+
+  app.post('/api/push/notify-event-created', async (req, res) => {
+    const { listing } = req.body as { listing?: CatalogListing };
+    if (!listing?.id || !listing.title) {
+      res.status(400).json({ error: 'Missing listing details.' });
+      return;
+    }
+    const cleanListing: CatalogListing = {
+      id: listing.id,
+      title: listing.title.slice(0, 120),
+      kind: listing.kind === 'opportunity' ? 'opportunity' : 'activity',
+      category: (listing.category || 'Activity').slice(0, 60),
+      creatorId: listing.creatorId || '',
+      creatorUsername: listing.creatorUsername || 'yesaya_user',
+      areaName: listing.areaName || 'Nearby',
+      tags: Array.isArray(listing.tags) ? listing.tags.slice(0, 15) : [],
+      lookingFor: listing.lookingFor ? listing.lookingFor.slice(0, 140) : '',
+      updatedAt: Date.now(),
+    };
+    pushStore.listings[cleanListing.id] = cleanListing;
+
+    let sentCount = 0;
+    const notifKey = `listing:${cleanListing.id}`;
+    const subs = Object.values(pushStore.subscriptions);
+    await Promise.all(
+      subs.map(async (sub) => {
+        if (sub.userId === cleanListing.creatorId) return;
+        if (sub.notifiedIds.includes(notifKey)) return;
+        const haystack = [
+          ...cleanListing.tags,
+          ...cleanListing.title.split(/\s+/),
+          ...(cleanListing.lookingFor ? cleanListing.lookingFor.split(/\s+/) : []),
+        ];
+        const shared = findInterestOverlap(sub.interests || [], haystack);
+        if (shared.length === 0) return;
+        const kindLabel = cleanListing.kind === 'opportunity' ? 'opportunity' : 'event';
+        const ok = await sendWebPushToSub(sub, {
+          id: notifKey,
+          title: `Join ${kindLabel} on yesaya: ${cleanListing.title}`,
+          body: `Matches ${shared.slice(0, 2).join(' & ')} (${cleanListing.areaName || 'Nearby'}) · Tap to join`,
+          tag: `yesaya-event-${cleanListing.id}`,
+          url: '/?tab=discover&mode=activities',
+        });
+        if (ok) {
+          sentCount += 1;
+          sub.notifiedIds = [...sub.notifiedIds.slice(-80), notifKey];
+          sub.lastBackgroundPushAt = Date.now();
+        }
+      }),
+    );
+
+    savePushStore();
+    res.json({ ok: true, sentCount });
+  });
+
+  app.post('/api/push/notify-profile-interests', async (req, res) => {
+    const { user } = req.body as { user?: CatalogPerson };
+    if (!user?.userId || !user.username) {
+      res.status(400).json({ error: 'Missing user profile summary.' });
+      return;
+    }
+    const cleanPerson: CatalogPerson = {
+      userId: user.userId,
+      username: user.username.slice(0, 40),
+      interests: Array.isArray(user.interests) ? user.interests.slice(0, 20) : [],
+      locationName: user.locationName?.slice(0, 80),
+      updatedAt: Date.now(),
+    };
+    pushStore.people[cleanPerson.userId] = cleanPerson;
+
+    let sentCount = 0;
+    const notifKey = `person:${cleanPerson.userId}`;
+    const handle = cleanPerson.username.startsWith('@')
+      ? cleanPerson.username
+      : `@${cleanPerson.username}`;
+    const subs = Object.values(pushStore.subscriptions);
+    await Promise.all(
+      subs.map(async (sub) => {
+        if (sub.userId === cleanPerson.userId) return;
+        if (sub.notifiedIds.includes(notifKey)) return;
+        const shared = findInterestOverlap(sub.interests || [], cleanPerson.interests);
+        if (shared.length === 0) return;
+        const ok = await sendWebPushToSub(sub, {
+          id: notifKey,
+          title: `Connect with ${handle} on yesaya`,
+          body: `Shares your interest in ${shared.slice(0, 2).join(' & ')}${cleanPerson.locationName ? ` · ${cleanPerson.locationName}` : ''} · Tap to link`,
+          tag: `yesaya-person-${cleanPerson.userId}`,
+          url: '/?tab=discover&mode=people',
+        });
+        if (ok) {
+          sentCount += 1;
+          sub.notifiedIds = [...sub.notifiedIds.slice(-80), notifKey];
+          sub.lastBackgroundPushAt = Date.now();
+        }
+      }),
+    );
+
+    savePushStore();
+    res.json({ ok: true, sentCount });
+  });
+
+  app.get('/api/push/suggestions', (req, res) => {
+    const endpoint = typeof req.query.endpoint === 'string' ? req.query.endpoint : '';
+    const sub = endpoint ? pushStore.subscriptions[endpoint] : undefined;
+    if (!sub) {
+      res.json({ suggestions: [] });
+      return;
+    }
+    const already = new Set(sub.notifiedIds || []);
+    const suggestions = buildSuggestionsForUser(sub.userId, sub.interests || [], already).slice(0, 2);
+    if (suggestions.length > 0) {
+      sub.notifiedIds = [
+        ...(sub.notifiedIds || []).slice(-80),
+        ...suggestions.map((s) => s.id),
+      ];
+      sub.lastBackgroundPushAt = Date.now();
+      savePushStore();
+    }
+    res.json({ suggestions });
+  });
+
+  app.post('/api/push/send-test', async (req, res) => {
+    const { endpoint } = req.body as { endpoint?: string };
+    const sub = endpoint ? pushStore.subscriptions[endpoint] : undefined;
+    if (!sub) {
+      res.status(404).json({ error: 'Device push subscription not found yet.' });
+      return;
+    }
+    const suggestions = buildSuggestionsForUser(sub.userId, sub.interests || [], new Set());
+    const payload: SuggestionItem = suggestions[0] || {
+      id: `test-${Date.now()}`,
+      title: 'yesaya background alerts active',
+      body: 'You will get notified about events to join and people sharing your interests even when the app is closed.',
+      tag: 'yesaya-test-push',
+      url: '/?tab=discover',
+    };
+    const ok = await sendWebPushToSub(sub, payload);
+    res.json({ ok });
   });
 
   app.post('/api/skumo-ai', async (req, res) => {
@@ -238,7 +712,36 @@ async function startServer() {
     }
   });
 
+  // Periodic background suggestion dispatcher for subscribed devices even when the app is closed
+  setInterval(() => {
+    const now = Date.now();
+    const cooldownMs = 4 * 60 * 60 * 1000;
+    const subs = Object.values(pushStore.subscriptions);
+    void (async () => {
+      let changed = false;
+      for (const sub of subs) {
+        if (now - (sub.lastBackgroundPushAt || 0) < cooldownMs) continue;
+        const already = new Set(sub.notifiedIds || []);
+        const nextSuggestions = buildSuggestionsForUser(sub.userId, sub.interests || [], already);
+        if (nextSuggestions.length === 0) continue;
+        const top = nextSuggestions[0];
+        const ok = await sendWebPushToSub(sub, top);
+        if (ok) {
+          sub.notifiedIds = [...(sub.notifiedIds || []).slice(-80), top.id];
+          sub.lastBackgroundPushAt = now;
+          changed = true;
+        }
+      }
+      if (changed) savePushStore();
+    })();
+  }, 15 * 60 * 1000);
+
   if (!serveStaticDist) {
+    app.get('/manifest.webmanifest', (_req, res) => {
+      res.status(200).setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+      res.send(JSON.stringify(DEV_MANIFEST));
+    });
+
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true, hmr: false, ws: false },
